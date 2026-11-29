@@ -42,5 +42,5 @@ Les tests (serveur MCP, JSON, arguments de Claude Code) tournent sans AutoCAD ni
 
 ## Licence
 
-Copyright © 2026 Aggio Labs. Tous droits réservés. Voir [LICENSE](LICENSE).
+Copyright © 2026 Aggio Labs. Distribué sous la licence publique générale GNU, version 3 ([GPL v3](LICENSE)) : chacun peut utiliser, modifier et redistribuer ce code, à condition que toute version distribuée reste sous GPL v3 avec son code source.
 
