@@ -15,15 +15,16 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 //
 // Claude Code is the command line of Anthropic (claude.exe), installed by the user and
-// signed in with their own Claude account. DynALisp runs it as it is, never a copy or a
+// signed in with their own Claude account. The Assistant runs it as it is, never a copy or a
 // modified one, and never reads its credentials: the subscription of the user is used only
 // because the program of Anthropic runs. It is run:
-//   - with no tool of its own (--tools ""), no MCP server but those DynALisp gives
+//   - with no tool of its own (--tools ""), no MCP server but the one of the Assistant
 //     (--strict-mcp-config), no settings, hooks or plugins of the user but those of its
 //     working folder (--setting-sources project, --disable-slash-commands), so a request
-//     of DynALisp does only what DynALisp asked;
-//   - in its own working folder, %LOCALAPPDATA%\DynALisp\Assistant (Workspace), where Claude
-//     Code keeps nothing of DynALisp but its conversations (in its own folder of projects);
+//     of the Assistant does only what the Assistant asked;
+//   - in its own working folder (Workspace, IHost.Workspace: %LOCALAPPDATA%\DynALisp\Assistant
+//     for AutoCAD), where Claude Code keeps nothing but its conversations (in its own folder
+//     of projects);
 //   - without the CLAUDE_CODE_* variables of a Claude app that started AutoCAD, which would
 //     make it run as a child of that app. ANTHROPIC_API_KEY is kept: when it is set, Claude
 //     Code bills that key instead of the subscription, and the palette says so.
@@ -40,7 +41,7 @@ namespace DynALisp.Assistant
 {
     static class Cli
     {
-        // The options every run of DynALisp gives (see above):
+        // The options every run of the Assistant gives (see above):
         public static readonly string[] Isolated =
         {
             "--tools", "", "--strict-mcp-config", "--setting-sources", "project", "--disable-slash-commands",
@@ -72,7 +73,7 @@ namespace DynALisp.Assistant
 
         public static string Workspace()
         {
-            var d = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DynALisp", "Assistant");
+            var d = Assistant.Host.Workspace;
             Directory.CreateDirectory(d);
             return d;
         }
