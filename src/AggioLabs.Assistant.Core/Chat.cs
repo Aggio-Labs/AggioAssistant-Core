@@ -159,34 +159,9 @@ namespace AggioLabs.Assistant.Core
 
         void Start()
         {
-            var args = new List<string>
-            {
-                "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-                "--include-partial-messages", "--model", Model,
-            };
-            args.AddRange(Cli.Isolated);
             var host = CoreHost.Current;
             Server.Start();
-            var mcp = new Dictionary<string, object>
-            {
-                ["mcpServers"] = new Dictionary<string, object>
-                {
-                    [host.ServerName] = new Dictionary<string, object>
-                    {
-                        ["type"] = "http",
-                        ["url"] = Server.Url,
-                        ["headers"] = new Dictionary<string, object> { ["Authorization"] = "Bearer ${" + host.TokenVariable + "}" },
-                        ["timeout"] = 600000,
-                    },
-                },
-            };
-            args.Add("--mcp-config"); args.Add(JsonText.Write(mcp));
-            var prefix = CoreHost.Prefix;
-            args.Add("--allowedTools"); args.Add(string.Join(",", host.Tools().Where(t => !t.Writes).Select(t => prefix + t.Name)));
-            args.Add("--permission-prompt-tool"); args.Add(prefix + "approve");
-            var prompt = PromptFile();
-            if (prompt != null) { args.Add("--append-system-prompt-file"); args.Add(prompt); }
-            if (!string.IsNullOrEmpty(SessionId)) { args.Add("--resume"); args.Add(SessionId); }
+            var args = Arguments(host, Model, Server.Url, PromptFile(), SessionId);
             lock (_err) _err.Clear();
             var psi = Cli.StartInfo(Exe, args);
             psi.EnvironmentVariables[host.TokenVariable] = Server.Token;
@@ -194,6 +169,41 @@ namespace AggioLabs.Assistant.Core
             _p = p;
             new Thread(() => ReadOut(p)) { IsBackground = true, Name = "Assistant output" }.Start();
             new Thread(() => ReadErr(p)) { IsBackground = true, Name = "Assistant errors" }.Start();
+        }
+
+        // The arguments of a process of Claude Code: stream-json both ways, isolated
+        // (Cli.Isolated), the MCP server of the host (its token in the variable
+        // host.TokenVariable, never on the command line), the tools that read allowed, approve
+        // asked for the others, the instructions of the host (promptFile, null: none) and the
+        // session to go on with (sessionId, null: a new one).
+        internal static List<string> Arguments(IHost host, string model, string serverUrl, string promptFile, string sessionId)
+        {
+            var args = new List<string>
+            {
+                "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                "--include-partial-messages", "--model", model,
+            };
+            args.AddRange(Cli.Isolated);
+            var mcp = new Dictionary<string, object>
+            {
+                ["mcpServers"] = new Dictionary<string, object>
+                {
+                    [host.ServerName] = new Dictionary<string, object>
+                    {
+                        ["type"] = "http",
+                        ["url"] = serverUrl,
+                        ["headers"] = new Dictionary<string, object> { ["Authorization"] = "Bearer ${" + host.TokenVariable + "}" },
+                        ["timeout"] = 600000,
+                    },
+                },
+            };
+            args.Add("--mcp-config"); args.Add(JsonText.Write(mcp));
+            var prefix = "mcp__" + host.ServerName + "__";
+            args.Add("--allowedTools"); args.Add(string.Join(",", host.Tools().Where(t => !t.Writes).Select(t => prefix + t.Name)));
+            args.Add("--permission-prompt-tool"); args.Add(prefix + "approve");
+            if (promptFile != null) { args.Add("--append-system-prompt-file"); args.Add(promptFile); }
+            if (!string.IsNullOrEmpty(sessionId)) { args.Add("--resume"); args.Add(sessionId); }
+            return args;
         }
 
         // The instructions of the host, written for this process (Instructions.txt of the working
