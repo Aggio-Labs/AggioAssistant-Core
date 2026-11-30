@@ -37,7 +37,7 @@ Il faut le SDK .NET 10 (et le runtime .NET 8 pour les tests sous .NET 8). Le paq
 | `src/AggioLabs.Assistant.Core` | Le cœur : `Cli.cs`, `Chat.cs`, `Server.cs`, `Approvals.cs`, `JsonText.cs`, `Contract.cs`, `ChatView.cs` |
 | `tests/AggioLabs.Assistant.Core.Tests` | Les tests : JSON, serveur MCP en HTTP, approbations, arguments de Claude Code, avec un faux hôte. Ils tournent sans AutoCAD, Revit, Claude Code ni Windows. |
 
-La CI construit et teste chaque push. Un tag `v<version>` publie cette version sur nuget.org (secret `NUGET_API_KEY`).
+La CI construit et teste chaque push. Un tag `v<version>` publie cette version sur nuget.org par publication de confiance : une stratégie du propriétaire sur nuget.org fait confiance à ce dépôt, et le secret `NUGET_USER` nomme son membre. Aucune clé d'API n'est conservée.
 
 ## La famille Claude Assistant
 
