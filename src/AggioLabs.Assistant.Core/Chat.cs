@@ -1,4 +1,4 @@
-// Chat.cs - DynALisp.Assistant: the conversation of the palette, a Claude Code that stays open
+// Chat.cs - AggioLabs.Assistant.Core: the conversation of the palette, a Claude Code that stays open
 // Copyright (C) 2026  Samuel Martineau
 //
 // This program is free software: you can redistribute it and/or modify
@@ -25,7 +25,7 @@
 // Stop ends the process; the next message starts it again on the same session (--resume),
 // so the conversation goes on. New chat forgets the session.
 //
-// The last conversation is kept for the next time AutoCAD opens (Last.json of the working
+// The last conversation is kept for the next time the application opens (Last.json of the working
 // folder, Cli.Workspace: its session, its model and the texts of its messages), written at
 // the end of each turn; Resume last chat of the palette shows its messages again and goes
 // on with its session (--resume). The uninstall removes the folder.
@@ -45,9 +45,9 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 
-namespace DynALisp.Assistant
+namespace AggioLabs.Assistant.Core
 {
-    sealed class Chat
+    public sealed class Chat
     {
         public string Exe;
         public string Model = "sonnet";
@@ -83,7 +83,7 @@ namespace DynALisp.Assistant
                         ["content"] = new List<object> { new Dictionary<string, object> { ["type"] = "text", ["text"] = text } },
                     },
                 };
-                Cli.Write(_p, Json.Write(msg) + "\n");
+                Cli.Write(_p, JsonText.Write(msg) + "\n");
             }
         }
 
@@ -125,7 +125,7 @@ namespace DynALisp.Assistant
                     ["saved"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture),
                     ["messages"] = msgs.Select(kv => (object)new Dictionary<string, object> { ["role"] = kv.Key, ["text"] = kv.Value }).ToList(),
                 };
-                File.WriteAllText(LastFile, Json.Write(o), new UTF8Encoding(false));
+                File.WriteAllText(LastFile, JsonText.Write(o), new UTF8Encoding(false));
             }
             catch { }
         }
@@ -136,8 +136,8 @@ namespace DynALisp.Assistant
             try
             {
                 if (!File.Exists(LastFile)) return null;
-                var o = Json.TryParse(File.ReadAllText(LastFile, Encoding.UTF8)) as Dictionary<string, object>;
-                return string.IsNullOrEmpty(Json.Text(o, "session")) || !(Json.Get(o, "messages") is List<object>) ? null : o;
+                var o = JsonText.TryParse(File.ReadAllText(LastFile, Encoding.UTF8)) as Dictionary<string, object>;
+                return string.IsNullOrEmpty(JsonText.Text(o, "session")) || !(JsonText.Get(o, "messages") is List<object>) ? null : o;
             }
             catch { return null; }
         }
@@ -146,13 +146,13 @@ namespace DynALisp.Assistant
         public void Resume(Dictionary<string, object> o)
         {
             Reset();
-            SessionId = Json.Text(o, "session");
-            var m = Json.Text(o, "model");
+            SessionId = JsonText.Text(o, "session");
+            var m = JsonText.Text(o, "model");
             if (m == "sonnet" || m == "opus") Model = m;
-            foreach (var x in (Json.Get(o, "messages") as List<object>) ?? new List<object>())
+            foreach (var x in (JsonText.Get(o, "messages") as List<object>) ?? new List<object>())
             {
-                var role = Json.Text(x, "role");
-                var text = Json.Text(x, "text");
+                var role = JsonText.Text(x, "role");
+                var text = JsonText.Text(x, "text");
                 if ((role == "user" || role == "assistant") && text != null) Transcript.Add(new KeyValuePair<string, string>(role, text));
             }
         }
@@ -165,7 +165,7 @@ namespace DynALisp.Assistant
                 "--include-partial-messages", "--model", Model,
             };
             args.AddRange(Cli.Isolated);
-            var host = Assistant.Host;
+            var host = CoreHost.Current;
             Server.Start();
             var mcp = new Dictionary<string, object>
             {
@@ -180,8 +180,8 @@ namespace DynALisp.Assistant
                     },
                 },
             };
-            args.Add("--mcp-config"); args.Add(Json.Write(mcp));
-            var prefix = Assistant.Prefix;
+            args.Add("--mcp-config"); args.Add(JsonText.Write(mcp));
+            var prefix = CoreHost.Prefix;
             args.Add("--allowedTools"); args.Add(string.Join(",", host.Tools().Where(t => !t.Writes).Select(t => prefix + t.Name)));
             args.Add("--permission-prompt-tool"); args.Add(prefix + "approve");
             var prompt = PromptFile();
@@ -201,7 +201,7 @@ namespace DynALisp.Assistant
         static string PromptFile()
         {
             string text;
-            try { text = Assistant.Host.Prompt(); } catch { text = null; }
+            try { text = CoreHost.Current.Prompt(); } catch { text = null; }
             if (string.IsNullOrWhiteSpace(text)) return null;
             var f = Path.Combine(Cli.Workspace(), "Instructions.txt");
             File.WriteAllText(f, text, new UTF8Encoding(false));
@@ -228,7 +228,7 @@ namespace DynALisp.Assistant
             try
             {
                 string line;
-                while ((line = p.StandardOutput.ReadLine()) != null) Event(Json.TryParse(line));
+                while ((line = p.StandardOutput.ReadLine()) != null) Event(JsonText.TryParse(line));
             }
             catch { }
             // the process ended in the middle of a turn (not by Stop): say why
@@ -246,43 +246,43 @@ namespace DynALisp.Assistant
 
         void Event(object e)
         {
-            switch (Json.Text(e, "type"))
+            switch (JsonText.Text(e, "type"))
             {
                 case "system":
-                    if (Json.Text(e, "subtype") != "init") break;
-                    var sid = Json.Text(e, "session_id");
+                    if (JsonText.Text(e, "subtype") != "init") break;
+                    var sid = JsonText.Text(e, "session_id");
                     if (!string.IsNullOrEmpty(sid)) SessionId = sid;
-                    var src = Json.Text(e, "apiKeySource");
+                    var src = JsonText.Text(e, "apiKeySource");
                     if (!string.IsNullOrEmpty(src) && src != "none") KeySource?.Invoke(src);
                     break;
                 case "stream_event":
-                    if (Json.Text(e, "event", "type") == "content_block_delta" && Json.Text(e, "event", "delta", "type") == "text_delta")
-                        Delta?.Invoke(Json.Text(e, "event", "delta", "text") ?? "");
+                    if (JsonText.Text(e, "event", "type") == "content_block_delta" && JsonText.Text(e, "event", "delta", "type") == "text_delta")
+                        Delta?.Invoke(JsonText.Text(e, "event", "delta", "text") ?? "");
                     break;
                 case "assistant":
-                    var text = TextOf(Json.Get(e, "message", "content"));
+                    var text = TextOf(JsonText.Get(e, "message", "content"));
                     if (text != null)
                     {
                         lock (Transcript) Transcript.Add(new KeyValuePair<string, string>("assistant", text));
                         Message?.Invoke(text);
                     }
-                    if (Json.Get(e, "message", "content") is List<object> blocks)
+                    if (JsonText.Get(e, "message", "content") is List<object> blocks)
                         foreach (var b in blocks)
-                            if (Json.Text(b, "type") == "tool_use")
+                            if (JsonText.Text(b, "type") == "tool_use")
                             {
-                                var n = Json.Text(b, "name") ?? "";
-                                var pre = Assistant.Prefix;
+                                var n = JsonText.Text(b, "name") ?? "";
+                                var pre = CoreHost.Prefix;
                                 ToolUse?.Invoke(n.StartsWith(pre, StringComparison.Ordinal) ? n.Substring(pre.Length) : n);
                             }
                     break;
                 case "result":
                     Busy = false;
-                    var sid2 = Json.Text(e, "session_id");
+                    var sid2 = JsonText.Text(e, "session_id");
                     if (!string.IsNullOrEmpty(sid2)) SessionId = sid2;
                     Save();
-                    if (Json.Get(e, "is_error") is bool bad && bad)
+                    if (JsonText.Get(e, "is_error") is bool bad && bad)
                     {
-                        var msg = Json.Text(e, "result") ?? Json.Text(e, "subtype") ?? "Claude Code returned an error.";
+                        var msg = JsonText.Text(e, "result") ?? JsonText.Text(e, "subtype") ?? "Claude Code returned an error.";
                         TurnEnd?.Invoke(msg, NeedsLogin(msg));
                     }
                     else TurnEnd?.Invoke(null, false);
@@ -296,7 +296,7 @@ namespace DynALisp.Assistant
             if (!(content is List<object> blocks)) return content as string;
             var sb = new StringBuilder();
             foreach (var b in blocks)
-                if (Json.Text(b, "type") == "text") sb.Append(Json.Text(b, "text"));
+                if (JsonText.Text(b, "type") == "text") sb.Append(JsonText.Text(b, "text"));
             return sb.Length > 0 ? sb.ToString() : null;
         }
 

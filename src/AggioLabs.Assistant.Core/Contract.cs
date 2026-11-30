@@ -1,4 +1,4 @@
-// Contract.cs - DynALisp.Assistant: what an application gives the core of the Assistant
+// Contract.cs - AggioLabs.Assistant.Core: what an application gives the core of the Assistant
 // Copyright (C) 2026  Samuel Martineau
 //
 // This program is free software: you can redistribute it and/or modify
@@ -14,12 +14,12 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 //
-// The core of the Assistant (this folder) knows no application of Autodesk: it finds and runs
-// Claude Code (Cli.cs), holds the conversation (Chat.cs), serves the tools (Server.cs), asks
-// the user before a change (Approvals.cs) and shows the conversation (ChatView.cs). What
+// The core of the Assistant knows no application of Autodesk: it finds and runs Claude Code
+// (Cli.cs), holds the conversation (Chat.cs), serves the tools (Server.cs), asks the user
+// before a change (Approvals.cs) and shows the conversation (ChatView.cs, Windows only). What
 // touches the application (AutoCAD today, Revit later) is behind IHost, which the plugin of
-// that application fills (Installer\Assistant\AutoCAD\Palette.cs for AutoCAD) and gives to
-// Assistant.Host when it loads.
+// that application fills and gives to CoreHost.Current when it loads; the palette asks it for
+// IHostView too (ChatView.cs).
 //
 // A tool is described by a ToolSpec: its name, what it does, the JSON Schema of its input,
 // and whether it writes. A tool that reads is allowed without asking; a tool that writes is
@@ -29,16 +29,16 @@
 using System;
 using System.Collections.Generic;
 
-namespace DynALisp.Assistant
+namespace AggioLabs.Assistant.Core
 {
     // An error a tool gives Claude: its message, said as it is.
-    sealed class ToolError : Exception
+    public sealed class ToolError : Exception
     {
         public ToolError(string msg) : base(msg) { }
     }
 
     // A tool of the server: its schema is a JSON Schema (Dictionary, List...).
-    sealed class ToolSpec
+    public sealed class ToolSpec
     {
         public string Name, Description, Activity;
         public Dictionary<string, object> Schema;
@@ -54,7 +54,7 @@ namespace DynALisp.Assistant
 
     // The approval card of a change: one sentence, where, the code or the command shown whole,
     // and what the host highlights while it waits (Objects, its own data).
-    sealed class Card
+    public sealed class Card
     {
         public string Tool, Title, Where, Code;
         public object Objects;
@@ -63,14 +63,14 @@ namespace DynALisp.Assistant
     }
 
     // An on/off choice of the palette menu (Allow Lisp).
-    sealed class Toggle
+    public sealed class Toggle
     {
         public string Label, Note;
         public Func<bool> Get;
         public Action<bool> Set;
     }
 
-    interface IHost
+    public interface IHost
     {
         // The name of the server Claude sees (mcp__<ServerName>__<tool>), the variable of the
         // process of Claude Code that holds the token of the server, and the working folder.
@@ -96,20 +96,16 @@ namespace DynALisp.Assistant
         // each process (null: none).
         string Prompt();
 
-        // The palette: its first text, the theme (null: the plain colours of the core), the
-        // choices of its menu, the docs, and a message on the command line.
-        string Welcome { get; }
-        System.Windows.ResourceDictionary[] Theme(bool dark);
-        bool Dark();
-        List<Toggle> Toggles();
-        void OpenDocs();
+        // A message for the user outside the conversation (the command line of AutoCAD).
         void Say(string msg);
     }
 
-    static class Assistant
+    // The host of the Assistant, given by the plugin when it loads. (Not named Assistant: a
+    // plugin whose namespace ends in .Assistant would read Assistant.Host as its own.)
+    public static class CoreHost
     {
-        public static IHost Host;
+        public static IHost Current;
 
-        public static string Prefix => "mcp__" + Host.ServerName + "__";
+        public static string Prefix => "mcp__" + Current.ServerName + "__";
     }
 }

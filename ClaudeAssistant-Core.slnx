@@ -1,0 +1,5 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AggioLabs.Assistant.Core/AggioLabs.Assistant.Core.csproj" />
+  </Folder>
+</Solution>

@@ -1,4 +1,4 @@
-// Approvals.cs - DynALisp.Assistant: the approval of each change, before it runs
+// Approvals.cs - AggioLabs.Assistant.Core: the approval of each change, before it runs
 // Copyright (C) 2026  Samuel Martineau
 //
 // This program is free software: you can redistribute it and/or modify
@@ -31,9 +31,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-namespace DynALisp.Assistant
+namespace AggioLabs.Assistant.Core
 {
-    static class Approvals
+    public static class Approvals
     {
         // tool_use_id -> the target approved for that call
         static readonly Dictionary<string, object> _approved = new Dictionary<string, object>();
@@ -64,11 +64,11 @@ namespace DynALisp.Assistant
 
         public static string Approve(Dictionary<string, object> a)
         {
-            var host = Assistant.Host;
-            var full = Json.Text(a, "tool_name") ?? "";
-            var input = Json.Get(a, "input") as Dictionary<string, object> ?? new Dictionary<string, object>();
-            var useId = Json.Text(a, "tool_use_id");
-            var prefix = Assistant.Prefix;
+            var host = CoreHost.Current;
+            var full = JsonText.Text(a, "tool_name") ?? "";
+            var input = JsonText.Get(a, "input") as Dictionary<string, object> ?? new Dictionary<string, object>();
+            var useId = JsonText.Text(a, "tool_use_id");
+            var prefix = CoreHost.Prefix;
             var tool = full.StartsWith(prefix, StringComparison.Ordinal) ? full.Substring(prefix.Length) : null;
             if (tool == null || !host.Tools().Any(t => t.Writes && t.Name == tool))
                 return Deny("Only the tools of the drawing are allowed here.");
@@ -90,7 +90,7 @@ namespace DynALisp.Assistant
             else if (answer == "always") answer = "allow";
             if (answer != "allow") return Deny(answer == "busy" ? "The palette is not open: nothing was changed." : "The user refused this change. Do not try it again unless they ask.");
             lock (_approved) _approved[useId ?? ("tool:" + tool)] = target;
-            return Json.Write(new Dictionary<string, object> { ["behavior"] = "allow", ["updatedInput"] = input });
+            return JsonText.Write(new Dictionary<string, object> { ["behavior"] = "allow", ["updatedInput"] = input });
         }
 
         // The target approved for this call of the tool, taken once; a ToolError when the user
@@ -107,6 +107,6 @@ namespace DynALisp.Assistant
             }
         }
 
-        static string Deny(string why) => Json.Write(new Dictionary<string, object> { ["behavior"] = "deny", ["message"] = why });
+        static string Deny(string why) => JsonText.Write(new Dictionary<string, object> { ["behavior"] = "deny", ["message"] = why });
     }
 }

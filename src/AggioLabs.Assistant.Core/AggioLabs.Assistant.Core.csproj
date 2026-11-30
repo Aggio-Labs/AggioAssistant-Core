@@ -1,25 +1,54 @@
 <!--
-  DynALisp.Assistant.Core - the core of the Assistant, without AutoCAD.
+  AggioLabs.Assistant.Core - the core of the Claude Assistant, without any application of
+  Autodesk: Claude Code, the conversation, the MCP server, the approvals, the contract of a
+  host (IHost) and the conversation view (WPF).
 
-    dotnet build Installer\Assistant\Core -p:EnableWindowsTargeting=true
+    dotnet build -c Release
+    dotnet pack -c Release
 
-  A check of its own: it builds the files of this folder alone, with no reference to an
-  application of Autodesk, so they never come to need one. They are compiled into the plugin
-  (Installer\Assistant\DynALisp.Assistant.csproj, which includes them); this build makes no
-  DLL that is shipped. It becomes the package of the core (AggioLabs.Assistant.Core) when the
-  Assistant has its own repository.
+  Built for .NET 8 (AutoCAD 2025 and 2026) and .NET 10 (AutoCAD 2027 and later), each twice:
+  net8.0 / net10.0 without the view, so the tests run anywhere, and net8.0-windows /
+  net10.0-windows with it (ChatView.cs, WPF), the builds a plugin uses. On Linux or macOS the
+  Windows builds need EnableWindowsTargeting (set below).
 -->
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFrameworks>net8.0-windows;net10.0-windows</TargetFrameworks>
-    <UseWPF>true</UseWPF>
+    <TargetFrameworks>net8.0;net10.0;net8.0-windows;net10.0-windows</TargetFrameworks>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <OutputType>Library</OutputType>
-    <AssemblyName>DynALisp.Assistant.Core</AssemblyName>
-    <RootNamespace>DynALisp.Assistant</RootNamespace>
+    <AssemblyName>AggioLabs.Assistant.Core</AssemblyName>
+    <RootNamespace>AggioLabs.Assistant.Core</RootNamespace>
     <Nullable>disable</Nullable>
     <LangVersion>latest</LangVersion>
     <Deterministic>true</Deterministic>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+
+    <Version>0.1.0</Version>
+    <PackageId>AggioLabs.Assistant.Core</PackageId>
+    <Authors>Aggio Labs</Authors>
+    <Company>Aggio Labs</Company>
+    <Copyright>Copyright (C) 2026 Samuel Martineau</Copyright>
+    <Description>The core of the Claude Assistant plug-ins of Aggio Labs for Autodesk software: runs Claude Code signed in by the user, serves the tools of the host application over a local MCP server, and asks the user before every change.</Description>
+    <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/Aggio-Labs/ClaudeAssistant-Core</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/Aggio-Labs/ClaudeAssistant-Core</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageTags>claude;claude-code;mcp;autocad;revit;autodesk</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
+
+  <PropertyGroup Condition="$(TargetFramework.EndsWith('-windows'))">
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+
+  <ItemGroup Condition="!$(TargetFramework.EndsWith('-windows'))">
+    <Compile Remove="ChatView.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AggioLabs.Assistant.Core.Tests" />
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
 
 </Project>

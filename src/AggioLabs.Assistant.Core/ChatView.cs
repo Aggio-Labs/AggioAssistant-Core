@@ -1,4 +1,4 @@
-// ChatView.cs - DynALisp.Assistant: the conversation of the palette, its cards of approval
+// ChatView.cs - AggioLabs.Assistant.Core: the conversation of the palette, its cards of approval
 // Copyright (C) 2026  Samuel Martineau
 //
 // This program is free software: you can redistribute it and/or modify
@@ -15,9 +15,13 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 //
 // A WPF view built in code (a conversation changes as it goes), put in a window of the
-// application by its plugin (a PaletteSet of AutoCAD: AutoCAD\Palette.cs). It wears the
-// theme the host gives (IHost.Theme), else plain colours, in the light or dark theme of the
-// application, checked again when it is shown or the mouse comes over it.
+// application by its plugin (a PaletteSet of AutoCAD), built for Windows only (the
+// net8.0-windows and net10.0-windows builds of the package). What it asks of the host beyond
+// IHost is IHostView, which the host given to CoreHost.Current also fills. It wears the theme
+// the host gives (IHostView.Theme), else plain colours, in the light or dark theme of the
+// application, checked again when it is shown or the mouse comes over it. The brushes of a
+// theme are named Dyl.<name> (Back, Surface, Text, Muted, Border, ErrorText), the names of the
+// windows of DynALisp, where the Assistant started.
 //
 //   top       New chat, the model (Sonnet, Opus: a view choice, kept for the session),
 //             the menu (the on/off choices of the host: Allow Lisp), Open Docs
@@ -41,10 +45,24 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 
-namespace DynALisp.Assistant
+namespace AggioLabs.Assistant.Core
 {
-    sealed class ChatView : UserControl
+    // What the palette asks of the host: its first text, the theme (null: the plain colours of
+    // the core) and whether the application is dark, the choices of its menu, and its docs.
+    public interface IHostView
     {
+        string Welcome { get; }
+        ResourceDictionary[] Theme(bool dark);
+        bool Dark();
+        List<Toggle> Toggles();
+        void OpenDocs();
+    }
+
+    public sealed class ChatView : UserControl
+    {
+        // The host as the palette sees it (CoreHost.Current, which must fill IHostView too).
+        static IHostView View => CoreHost.Current as IHostView ?? throw new InvalidOperationException("The host of the Assistant does not fill IHostView.");
+
         public readonly Chat Chat = new Chat();
 
         readonly StackPanel _list = new StackPanel();
@@ -181,15 +199,15 @@ namespace DynALisp.Assistant
         // only then:
         void Follow()
         {
-            if (_theme != null) SetTheme(Assistant.Host.Dark());
+            if (_theme != null) SetTheme(View.Dark());
         }
 
-        // The theme of the host (IHost.Theme: its styles and brushes, the brushes last), else
+        // The theme of the host (IHostView.Theme: its styles and brushes, the brushes last), else
         // the plain colours of the core, in the light or dark theme of the application:
         public void SetTheme(bool dark)
         {
             ResourceDictionary[] dicts = null;
-            try { dicts = Assistant.Host.Theme(dark); } catch { }
+            try { dicts = View.Theme(dark); } catch { }
             string key = (dark ? "dark" : "light") + (dicts != null ? " " + string.Join(" ", dicts.Select(d => d.GetHashCode())) : "");
             if (key == _theme) return;
             _theme = key;
@@ -241,7 +259,7 @@ namespace DynALisp.Assistant
                 Banner("Claude Code is not installed. Install it, then sign in with your Claude account.", install: true, login: false);
             else if (version == null)
                 Banner("Claude Code does not run (" + exe + "). Install it again.", install: true, login: false);
-            else if (st != null && !(Json.Get(st, "loggedIn") is bool b && b))
+            else if (st != null && !(JsonText.Get(st, "loggedIn") is bool b && b))
                 Banner("Sign in to Claude Code with your Claude account.", install: false, login: true);
             else
             {
@@ -272,13 +290,13 @@ namespace DynALisp.Assistant
         static void Run(string command)
         {
             try { Cli.Console(command); }
-            catch (Exception e) { Assistant.Host.Say("\n--> Unable to open a console: " + e.Message); }
+            catch (Exception e) { CoreHost.Current.Say("\n--> Unable to open a console: " + e.Message); }
         }
 
         void OpenDocs()
         {
-            try { Assistant.Host.OpenDocs(); }
-            catch (Exception e) { Assistant.Host.Say("\n--> Unable to open the docs: " + e.Message); }
+            try { View.OpenDocs(); }
+            catch (Exception e) { CoreHost.Current.Say("\n--> Unable to open the docs: " + e.Message); }
         }
 
         // The menu of the palette: the on/off choices of the host (Allow Lisp), each with its
@@ -287,7 +305,7 @@ namespace DynALisp.Assistant
         {
             var m = new ContextMenu { PlacementTarget = at, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
             List<Toggle> toggles;
-            try { toggles = Assistant.Host.Toggles() ?? new List<Toggle>(); } catch { toggles = new List<Toggle>(); }
+            try { toggles = View.Toggles() ?? new List<Toggle>(); } catch { toggles = new List<Toggle>(); }
             foreach (var t in toggles)
             {
                 bool on = false;
@@ -398,7 +416,7 @@ namespace DynALisp.Assistant
             var p = new StackPanel { Tag = "welcome" };
             var t = new TextBlock
             {
-                Text = Assistant.Host.Welcome,
+                Text = View.Welcome,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 8, 0, 0),
             };
@@ -409,9 +427,9 @@ namespace DynALisp.Assistant
             if (last != null)
             {
                 var resume = new Button { Content = "Resume last chat", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 10, 0, 0) };
-                var first = ((Json.Get(last, "messages") as List<object>) ?? new List<object>()).Select(x => Json.Text(x, "text")).FirstOrDefault(x => !string.IsNullOrEmpty(x)) ?? "";
+                var first = ((JsonText.Get(last, "messages") as List<object>) ?? new List<object>()).Select(x => JsonText.Text(x, "text")).FirstOrDefault(x => !string.IsNullOrEmpty(x)) ?? "";
                 if (first.Length > 80) first = first.Substring(0, 80) + "...";
-                var what = new TextBlock { Text = Json.Text(last, "saved") + ": " + first, TextWrapping = TextWrapping.Wrap, FontSize = 11.5, Margin = new Thickness(0, 4, 0, 0) };
+                var what = new TextBlock { Text = JsonText.Text(last, "saved") + ": " + first, TextWrapping = TextWrapping.Wrap, FontSize = 11.5, Margin = new Thickness(0, 4, 0, 0) };
                 what.SetResourceReference(TextBlock.ForegroundProperty, "Dyl.Muted");
                 resume.Click += (s, e) => ResumeLast(last);
                 p.Children.Add(resume);
@@ -452,7 +470,7 @@ namespace DynALisp.Assistant
         // its name.
         static string Activity(string name)
         {
-            try { return Assistant.Host.Tools().FirstOrDefault(t => t.Name == name)?.Activity ?? name; }
+            try { return CoreHost.Current.Tools().FirstOrDefault(t => t.Name == name)?.Activity ?? name; }
             catch { return name; }
         }
 

@@ -1,4 +1,4 @@
-// Json.cs - DynALisp.Assistant: reads and writes the JSON of Claude Code
+// JsonText.cs - AggioLabs.Assistant.Core: reads and writes the JSON of Claude Code
 // Copyright (C) 2026  Samuel Martineau
 //
 // This program is free software: you can redistribute it and/or modify
@@ -16,6 +16,7 @@
 //
 // A small reader and writer of its own, with no dependency: an object is a
 // Dictionary<string, object>, an array a List<object>, a number a double, then string, bool and null.
+// Named JsonText, not Json: the assemblies of AutoCAD have a namespace Json of their own.
 
 using System;
 using System.Collections;
@@ -23,9 +24,9 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 
-namespace DynALisp.Assistant
+namespace AggioLabs.Assistant.Core
 {
-    static class Json
+    public static class JsonText
     {
         public static object Parse(string s)
         {

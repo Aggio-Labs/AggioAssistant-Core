@@ -1,4 +1,4 @@
-// Server.cs - DynALisp.Assistant: the MCP server that gives Claude Code the tools of the drawing
+// Server.cs - AggioLabs.Assistant.Core: the MCP server that gives Claude Code the tools of the drawing
 // Copyright (C) 2026  Samuel Martineau
 //
 // This program is free software: you can redistribute it and/or modify
@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 //
-// MCP over local HTTP (Streamable HTTP, JSON answers only, no SSE stream), in AutoCAD itself:
+// MCP over local HTTP (Streamable HTTP, JSON answers only, no SSE stream), in the application itself:
 //   - an HttpListener on http://127.0.0.1:<free port>/mcp/, nothing else listens;
 //   - every request carries "Authorization: Bearer <token>", a token of 32 random bytes made
 //     when the server starts, given to Claude Code only, in the variable of its process
@@ -35,9 +35,9 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 
-namespace DynALisp.Assistant
+namespace AggioLabs.Assistant.Core
 {
-    static class Server
+    public static class Server
     {
         static HttpListener _http;
         public static int Port { get; private set; }
@@ -109,7 +109,7 @@ namespace DynALisp.Assistant
                 if (q.HttpMethod != "POST") { Status(r, 405); return; }
                 string body;
                 using (var sr = new StreamReader(q.InputStream, new UTF8Encoding(false))) body = sr.ReadToEnd();
-                var msg = Json.TryParse(body);
+                var msg = JsonText.TryParse(body);
                 if (msg == null) { Send(r, Error(null, -32700, "Parse error")); return; }
                 if (msg is List<object> batch)
                 {
@@ -136,8 +136,8 @@ namespace DynALisp.Assistant
         // The answer to one message, null for a notification (no id).
         static object Answer(object m)
         {
-            var method = Json.Text(m, "method");
-            var id = Json.Get(m, "id");
+            var method = JsonText.Text(m, "method");
+            var id = JsonText.Get(m, "id");
             bool notification = !(m is Dictionary<string, object> d) || !d.ContainsKey("id");
             if (method == null) return notification ? null : Error(id, -32600, "Invalid request");
             if (notification) return null;
@@ -146,21 +146,21 @@ namespace DynALisp.Assistant
                 case "initialize":
                     return Result(id, new Dictionary<string, object>
                     {
-                        ["protocolVersion"] = Json.Text(m, "params", "protocolVersion") ?? "2025-06-18",
+                        ["protocolVersion"] = JsonText.Text(m, "params", "protocolVersion") ?? "2025-06-18",
                         ["capabilities"] = new Dictionary<string, object> { ["tools"] = new Dictionary<string, object>() },
-                        ["serverInfo"] = new Dictionary<string, object> { ["name"] = Assistant.Host.ServerName, ["version"] = "1.0" },
+                        ["serverInfo"] = new Dictionary<string, object> { ["name"] = CoreHost.Current.ServerName, ["version"] = "1.0" },
                     });
                 case "ping":
                     return Result(id, new Dictionary<string, object>());
                 case "tools/list":
                     return Result(id, new Dictionary<string, object> { ["tools"] = List() });
                 case "tools/call":
-                    var name = Json.Text(m, "params", "name") ?? "";
-                    var args = Json.Get(m, "params", "arguments") as Dictionary<string, object> ?? new Dictionary<string, object>();
-                    var useId = Json.Text(m, "params", "_meta", "claudecode/toolUseId");
+                    var name = JsonText.Text(m, "params", "name") ?? "";
+                    var args = JsonText.Get(m, "params", "arguments") as Dictionary<string, object> ?? new Dictionary<string, object>();
+                    var useId = JsonText.Text(m, "params", "_meta", "claudecode/toolUseId");
                     bool isError = false;
                     object answer;
-                    try { answer = name == "approve" ? Approvals.Approve(args) : Assistant.Host.Call(name, args, useId); }
+                    try { answer = name == "approve" ? Approvals.Approve(args) : CoreHost.Current.Call(name, args, useId); }
                     catch (ToolError e) { answer = e.Message; isError = true; }
                     catch (Exception e) { answer = "Error: " + e.Message; isError = true; }
                     return Result(id, new Dictionary<string, object>
@@ -178,7 +178,7 @@ namespace DynALisp.Assistant
         static List<object> List()
         {
             var l = new List<object>();
-            foreach (var t in Assistant.Host.Tools()) l.Add(t.Mcp());
+            foreach (var t in CoreHost.Current.Tools()) l.Add(t.Mcp());
             l.Add(Approvals.Spec().Mcp());
             return l;
         }
@@ -203,7 +203,7 @@ namespace DynALisp.Assistant
 
         static void Send(HttpListenerResponse r, object v)
         {
-            var b = new UTF8Encoding(false).GetBytes(Json.Write(v));
+            var b = new UTF8Encoding(false).GetBytes(JsonText.Write(v));
             r.StatusCode = 200;
             r.ContentType = "application/json; charset=utf-8";
             r.ContentLength64 = b.Length;

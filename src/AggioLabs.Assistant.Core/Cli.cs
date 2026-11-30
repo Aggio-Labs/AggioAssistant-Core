@@ -1,4 +1,4 @@
-// Cli.cs - DynALisp.Assistant: finds and runs Claude Code
+// Cli.cs - AggioLabs.Assistant.Core: finds and runs Claude Code
 // Copyright (C) 2026  Samuel Martineau
 //
 // This program is free software: you can redistribute it and/or modify
@@ -22,10 +22,10 @@
 //     (--strict-mcp-config), no settings, hooks or plugins of the user but those of its
 //     working folder (--setting-sources project, --disable-slash-commands), so a request
 //     of the Assistant does only what the Assistant asked;
-//   - in its own working folder (Workspace, IHost.Workspace: %LOCALAPPDATA%\DynALisp\Assistant
-//     for AutoCAD), where Claude Code keeps nothing but its conversations (in its own folder
-//     of projects);
-//   - without the CLAUDE_CODE_* variables of a Claude app that started AutoCAD, which would
+//   - in its own working folder (Workspace, IHost.Workspace, a folder of %LOCALAPPDATA% that
+//     the plugin names), where Claude Code keeps nothing but its conversations (in its own
+//     folder of projects);
+//   - without the CLAUDE_CODE_* variables of a Claude app that started the application, which would
 //     make it run as a child of that app. ANTHROPIC_API_KEY is kept: when it is set, Claude
 //     Code bills that key instead of the subscription, and the palette says so.
 
@@ -37,9 +37,9 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 
-namespace DynALisp.Assistant
+namespace AggioLabs.Assistant.Core
 {
-    static class Cli
+    public static class Cli
     {
         // The options every run of the Assistant gives (see above):
         public static readonly string[] Isolated =
@@ -53,7 +53,7 @@ namespace DynALisp.Assistant
         {
             var dirs = new List<string>();
             dirs.AddRange((Environment.GetEnvironmentVariable("PATH") ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries));
-            // the PATH of the user, when AutoCAD started before the installer changed it:
+            // the PATH of the user, when the application started before the installer changed it:
             dirs.AddRange((Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User) ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries));
             var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -73,7 +73,7 @@ namespace DynALisp.Assistant
 
         public static string Workspace()
         {
-            var d = Assistant.Host.Workspace;
+            var d = CoreHost.Current.Workspace;
             Directory.CreateDirectory(d);
             return d;
         }
@@ -192,7 +192,7 @@ namespace DynALisp.Assistant
             try
             {
                 var o = Run(exe, new[] { "auth", "status", "--json" }, null, 20000);
-                return Json.TryParse(o.Out.Trim()) as Dictionary<string, object>;
+                return JsonText.TryParse(o.Out.Trim()) as Dictionary<string, object>;
             }
             catch { return null; }
         }
