@@ -30,10 +30,12 @@
 // the end of each turn; Resume last chat of the palette shows its messages again and goes
 // on with its session (--resume). The uninstall removes the folder.
 //
-// The drawing: Claude Code is given the server of DynALisp (Server.cs) by --mcp-config, its
-// token in DYL_ASSISTANT_TOKEN of its own process only. The tools that read are allowed
-// (--allowedTools); those that write are asked to approve (--permission-prompt-tool
-// mcp__dynalisp__approve), which shows the approval card of the palette (Writes.cs).
+// The drawing: Claude Code is given the server of the tools (Server.cs) by --mcp-config, its
+// token in the variable IHost.TokenVariable of its own process only. The tools that read are
+// allowed (--allowedTools); those that write are asked to approve (--permission-prompt-tool
+// mcp__<server>__approve), which shows the approval card of the palette (Approvals.cs). The
+// instructions of the host (IHost.Prompt) are written to Instructions.txt of the working folder at
+// the start of each process and added to those of Claude Code (--append-system-prompt-file).
 
 using System;
 using System.Collections.Generic;
@@ -49,7 +51,6 @@ namespace DynALisp.Assistant
     {
         public string Exe;
         public string Model = "sonnet";
-        public string PromptFile;
         public string SessionId { get; private set; }
         public readonly List<KeyValuePair<string, string>> Transcript = new List<KeyValuePair<string, string>>();   // role, text
         public bool Busy { get; private set; }
@@ -103,7 +104,7 @@ namespace DynALisp.Assistant
             Stop();
             SessionId = null;
             lock (Transcript) Transcript.Clear();
-            Tools.ForgetApprovals();
+            Approvals.Forget();
         }
 
         // ---- the last conversation --------------------------------------------------
@@ -164,32 +165,47 @@ namespace DynALisp.Assistant
                 "--include-partial-messages", "--model", Model,
             };
             args.AddRange(Cli.Isolated);
+            var host = Assistant.Host;
             Server.Start();
             var mcp = new Dictionary<string, object>
             {
                 ["mcpServers"] = new Dictionary<string, object>
                 {
-                    ["dynalisp"] = new Dictionary<string, object>
+                    [host.ServerName] = new Dictionary<string, object>
                     {
                         ["type"] = "http",
                         ["url"] = Server.Url,
-                        ["headers"] = new Dictionary<string, object> { ["Authorization"] = "Bearer ${DYL_ASSISTANT_TOKEN}" },
+                        ["headers"] = new Dictionary<string, object> { ["Authorization"] = "Bearer ${" + host.TokenVariable + "}" },
                         ["timeout"] = 600000,
                     },
                 },
             };
             args.Add("--mcp-config"); args.Add(Json.Write(mcp));
-            args.Add("--allowedTools"); args.Add(string.Join(",", Tools.Reads.Select(t => Tools.Prefix + t)));
-            args.Add("--permission-prompt-tool"); args.Add(Tools.Prefix + "approve");
-            if (!string.IsNullOrEmpty(PromptFile)) { args.Add("--append-system-prompt-file"); args.Add(PromptFile); }
+            var prefix = Assistant.Prefix;
+            args.Add("--allowedTools"); args.Add(string.Join(",", host.Tools().Where(t => !t.Writes).Select(t => prefix + t.Name)));
+            args.Add("--permission-prompt-tool"); args.Add(prefix + "approve");
+            var prompt = PromptFile();
+            if (prompt != null) { args.Add("--append-system-prompt-file"); args.Add(prompt); }
             if (!string.IsNullOrEmpty(SessionId)) { args.Add("--resume"); args.Add(SessionId); }
             lock (_err) _err.Clear();
             var psi = Cli.StartInfo(Exe, args);
-            psi.EnvironmentVariables["DYL_ASSISTANT_TOKEN"] = Server.Token;
+            psi.EnvironmentVariables[host.TokenVariable] = Server.Token;
             var p = Process.Start(psi);
             _p = p;
-            new Thread(() => ReadOut(p)) { IsBackground = true, Name = "DynALisp Assistant output" }.Start();
-            new Thread(() => ReadErr(p)) { IsBackground = true, Name = "DynALisp Assistant errors" }.Start();
+            new Thread(() => ReadOut(p)) { IsBackground = true, Name = "Assistant output" }.Start();
+            new Thread(() => ReadErr(p)) { IsBackground = true, Name = "Assistant errors" }.Start();
+        }
+
+        // The instructions of the host, written for this process (Instructions.txt of the working
+        // folder), null when it has none:
+        static string PromptFile()
+        {
+            string text;
+            try { text = Assistant.Host.Prompt(); } catch { text = null; }
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            var f = Path.Combine(Cli.Workspace(), "Instructions.txt");
+            File.WriteAllText(f, text, new UTF8Encoding(false));
+            return f;
         }
 
         void ReadErr(Process p)
@@ -255,7 +271,8 @@ namespace DynALisp.Assistant
                             if (Json.Text(b, "type") == "tool_use")
                             {
                                 var n = Json.Text(b, "name") ?? "";
-                                ToolUse?.Invoke(n.StartsWith(Tools.Prefix, StringComparison.Ordinal) ? n.Substring(Tools.Prefix.Length) : n);
+                                var pre = Assistant.Prefix;
+                                ToolUse?.Invoke(n.StartsWith(pre, StringComparison.Ordinal) ? n.Substring(pre.Length) : n);
                             }
                     break;
                 case "result":

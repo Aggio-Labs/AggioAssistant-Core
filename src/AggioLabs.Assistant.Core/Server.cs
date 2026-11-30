@@ -17,8 +17,8 @@
 // MCP over local HTTP (Streamable HTTP, JSON answers only, no SSE stream), in AutoCAD itself:
 //   - an HttpListener on http://127.0.0.1:<free port>/mcp/, nothing else listens;
 //   - every request carries "Authorization: Bearer <token>", a token of 32 random bytes made
-//     when the server starts, given to Claude Code only, in the variable DYL_ASSISTANT_TOKEN
-//     of its process (Chat.cs), so it is neither on the disk nor on its command line; a
+//     when the server starts, given to Claude Code only, in the variable of its process
+//     (IHost.TokenVariable) (Chat.cs), so it is neither on the disk nor on its command line; a
 //     request without it gets 401, and a request with an Origin header (a web page) 403;
 //   - JSON-RPC 2.0: initialize, ping, tools/list, tools/call; a notification gets 202 and
 //     no body, any other method -32601 (server/discover, asked before initialize), a GET
@@ -67,7 +67,7 @@ namespace DynALisp.Assistant
                 catch (Exception e) { last = e; try { h.Close(); } catch { } }
             }
             if (_http == null) throw new InvalidOperationException("Unable to start the server of the Assistant: " + last?.Message);
-            new Thread(Loop) { IsBackground = true, Name = "DynALisp Assistant server" }.Start();
+            new Thread(Loop) { IsBackground = true, Name = "Assistant server" }.Start();
         }
 
         public static void Stop()
@@ -148,19 +148,19 @@ namespace DynALisp.Assistant
                     {
                         ["protocolVersion"] = Json.Text(m, "params", "protocolVersion") ?? "2025-06-18",
                         ["capabilities"] = new Dictionary<string, object> { ["tools"] = new Dictionary<string, object>() },
-                        ["serverInfo"] = new Dictionary<string, object> { ["name"] = "dynalisp", ["version"] = "1.0" },
+                        ["serverInfo"] = new Dictionary<string, object> { ["name"] = Assistant.Host.ServerName, ["version"] = "1.0" },
                     });
                 case "ping":
                     return Result(id, new Dictionary<string, object>());
                 case "tools/list":
-                    return Result(id, new Dictionary<string, object> { ["tools"] = Tools.List() });
+                    return Result(id, new Dictionary<string, object> { ["tools"] = List() });
                 case "tools/call":
                     var name = Json.Text(m, "params", "name") ?? "";
                     var args = Json.Get(m, "params", "arguments") as Dictionary<string, object> ?? new Dictionary<string, object>();
                     var useId = Json.Text(m, "params", "_meta", "claudecode/toolUseId");
                     bool isError = false;
                     object answer;
-                    try { answer = Tools.Call(name, args, useId); }
+                    try { answer = name == "approve" ? Approvals.Approve(args) : Assistant.Host.Call(name, args, useId); }
                     catch (ToolError e) { answer = e.Message; isError = true; }
                     catch (Exception e) { answer = "Error: " + e.Message; isError = true; }
                     return Result(id, new Dictionary<string, object>
@@ -172,6 +172,15 @@ namespace DynALisp.Assistant
                 default:
                     return Error(id, -32601, "Method not found: " + method);
             }
+        }
+
+        // The tools of the host, and approve (Approvals.cs):
+        static List<object> List()
+        {
+            var l = new List<object>();
+            foreach (var t in Assistant.Host.Tools()) l.Add(t.Mcp());
+            l.Add(Approvals.Spec().Mcp());
+            return l;
         }
 
         static object Result(object id, object result) => new Dictionary<string, object>
