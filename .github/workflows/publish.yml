@@ -1,0 +1,29 @@
+# The package AggioLabs.Assistant.Core published on nuget.org when a tag v<version> is pushed
+# (v0.1.0): the tests first, then the package of that version, pushed with the secret
+# NUGET_API_KEY of the repository (an API key of nuget.org, scoped to this package).
+name: Publish
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - run: dotnet test -c Release
+      - name: Pack
+        shell: pwsh
+        run: dotnet pack src/AggioLabs.Assistant.Core -c Release -o artifacts -p:Version=$($env:GITHUB_REF_NAME.TrimStart('v'))
+      - name: Push
+        shell: pwsh
+        run: dotnet nuget push "artifacts/*.nupkg" --api-key $env:NUGET_API_KEY --source https://api.nuget.org/v3/index.json --skip-duplicate
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
