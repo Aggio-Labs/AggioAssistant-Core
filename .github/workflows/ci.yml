@@ -1,0 +1,32 @@
+# The build and the tests of the core, on every push and pull request: on Linux (the tests,
+# .NET 8 and .NET 10) and on Windows (the builds with the view, WPF, that the plugins use).
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - run: dotnet build -c Release
+      - run: dotnet test -c Release --no-build
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - run: dotnet build src/AggioLabs.Assistant.Core -c Release
+      - run: dotnet test -c Release

@@ -1,0 +1,41 @@
+# The package AggioLabs.Assistant.Core published on nuget.org when a tag v<version> is pushed
+# (v0.1.0): the tests first, then the package of that version, pushed with Trusted Publishing,
+# no API key kept anywhere. nuget.org holds a policy of the organization that owns the
+# package, trusting this repository and this file (publish.yml); the job asks GitHub for an
+# OIDC token, nuget.org exchanges it for an API key valid one hour (NuGet/login), and the
+# package is pushed with it. The secret NUGET_USER is the nuget.org profile name of the member
+# who made the policy (never an email address).
+name: Publish
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - run: dotnet test -c Release
+      - name: Pack
+        shell: pwsh
+        run: dotnet pack src/AggioLabs.Assistant.Core -c Release -o artifacts -p:Version=$($env:GITHUB_REF_NAME.TrimStart('v'))
+      - name: NuGet login (OIDC to a temporary API key)
+        uses: NuGet/login@v1
+        id: login
+        with:
+          user: ${{ secrets.NUGET_USER }}
+      - name: Push
+        shell: pwsh
+        run: dotnet nuget push "artifacts/*.nupkg" --api-key $env:NUGET_API_KEY --source https://api.nuget.org/v3/index.json --skip-duplicate
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
