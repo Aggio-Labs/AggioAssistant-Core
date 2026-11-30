@@ -1,0 +1,25 @@
+<!--
+  DynALisp.Assistant.Core - the core of the Assistant, without AutoCAD.
+
+    dotnet build Installer\Assistant\Core -p:EnableWindowsTargeting=true
+
+  A check of its own: it builds the files of this folder alone, with no reference to an
+  application of Autodesk, so they never come to need one. They are compiled into the plugin
+  (Installer\Assistant\DynALisp.Assistant.csproj, which includes them); this build makes no
+  DLL that is shipped. It becomes the package of the core (AggioLabs.Assistant.Core) when the
+  Assistant has its own repository.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net8.0-windows;net10.0-windows</TargetFrameworks>
+    <UseWPF>true</UseWPF>
+    <OutputType>Library</OutputType>
+    <AssemblyName>DynALisp.Assistant.Core</AssemblyName>
+    <RootNamespace>DynALisp.Assistant</RootNamespace>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+
+</Project>
