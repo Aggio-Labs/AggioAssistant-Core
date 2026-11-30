@@ -4,34 +4,40 @@
 
 Le cœur commun des plug-ins **Claude Assistant** d'Aggio Labs : tout ce qui ne dépend d'aucun logiciel d'Autodesk. Les plug-ins AutoCAD et Revit sont construits dessus, si bien que le code partagé n'est écrit qu'une fois.
 
-> **État : en construction.** L'Assistant est en train de sortir de [DynALisp](https://github.com/samagior/DynALisp), où il est né. Ce dépôt se remplit au fil des étapes du plan de migration.
+> **État : en construction.** L'Assistant est en train de sortir de [DynALisp](https://github.com/samagior/DynALisp), où il est né. Le cœur est ici, avec son historique ; le plug-in AutoCAD vient ensuite.
 
 ## Ce qu'il contient
 
 - **Claude Code** : trouver, installer et lancer Claude Code, installé et connecté par l'utilisateur avec son propre compte Claude (jamais une clé d'API). Il tourne isolé (`--tools ""`, `--strict-mcp-config`, sans les réglages de l'utilisateur).
 - **La conversation** : l'échange avec Claude Code et sa lecture en JSON.
 - **Le serveur MCP** : HTTP sur `127.0.0.1`, avec un jeton par session. C'est le seul chemin par lequel Claude atteint le logiciel hôte.
-- **La vue de la conversation** (WPF) et ses **cartes d'approbation** : les lectures sont libres, chaque écriture est approuvée par l'utilisateur.
-- **Le contrat de l'hôte et des extensions** (`IHost`) : ce que chaque logiciel fournit (exécuter sur le fil principal, ouvrir et fermer un groupe d'annulation, lire un réglage, la sélection, ses outils) et la façon dont une extension ajoute ses outils et ses instructions.
-- **Le pont stdio** pour les clients Claude externes.
+- **Les approbations** : les lectures sont libres, chaque écriture est d'abord approuvée par l'utilisateur sur une carte, et ne s'applique qu'à la cible approuvée.
+- **La vue de la conversation** (WPF, Windows seulement) et ses cartes d'approbation.
+- **Le contrat de l'hôte** : `IHost`, ce que chaque logiciel fournit (ses outils et leur exécution, la carte d'une écriture, ses instructions, son dossier de travail), et `IHostView`, ce que montre sa palette (texte d'accueil, thème, menu, docs). Le plug-in donne son hôte à `CoreHost.Current` au chargement.
+- **Le pont stdio** pour les clients Claude externes (plus tard).
 
 ## Ce qui en sort
 
 - Le paquet NuGet **`AggioLabs.Assistant.Core`**, pour .NET 8 et .NET 10, publié sur nuget.org.
-- **`AggioLabs.Assistant.Bridge.exe`**, le pont stdio.
+- **`AggioLabs.Assistant.Bridge.exe`**, le pont stdio (plus tard).
 
 Pendant le développement, les plug-ins y réfèrent par une référence de projet locale ; une fois publiés, par numéro de version du paquet.
 
 ## Construire
-
-Une fois le code importé :
 
 ```
 dotnet build -c Release
 dotnet test
 ```
 
-Les tests (serveur MCP, JSON, arguments de Claude Code) tournent sans AutoCAD ni Revit.
+Il faut le SDK .NET 10 (et le runtime .NET 8 pour les tests sous .NET 8). Le paquet est construit quatre fois : `net8.0` et `net10.0` sans la vue, `net8.0-windows` et `net10.0-windows` avec elle, les versions qu'utilise un plug-in (.NET 8 pour AutoCAD 2025 et 2026, .NET 10 pour AutoCAD 2027 et suivants).
+
+| Dossier | Contenu |
+|---|---|
+| `src/AggioLabs.Assistant.Core` | Le cœur : `Cli.cs`, `Chat.cs`, `Server.cs`, `Approvals.cs`, `JsonText.cs`, `Contract.cs`, `ChatView.cs` |
+| `tests/AggioLabs.Assistant.Core.Tests` | Les tests : JSON, serveur MCP en HTTP, approbations, arguments de Claude Code, avec un faux hôte. Ils tournent sans AutoCAD, Revit, Claude Code ni Windows. |
+
+La CI construit et teste chaque push. Un tag `v<version>` publie cette version sur nuget.org (secret `NUGET_API_KEY`).
 
 ## La famille Claude Assistant
 
