@@ -36,6 +36,11 @@ jobs:
           user: ${{ secrets.NUGET_USER }}
       - name: Push
         shell: pwsh
-        run: dotnet nuget push "artifacts/*.nupkg" --api-key $env:NUGET_API_KEY --source https://api.nuget.org/v3/index.json --skip-duplicate
+        # The package is named in full: on Windows, dotnet nuget push did not expand
+        # "artifacts/*.nupkg" (File does not exist, run of v0.1.0).
+        run: |
+          $package = Get-ChildItem artifacts -Filter *.nupkg | Select-Object -First 1
+          if (-not $package) { throw "No package in artifacts" }
+          dotnet nuget push $package.FullName --api-key $env:NUGET_API_KEY --source https://api.nuget.org/v3/index.json --skip-duplicate
         env:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
