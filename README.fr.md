@@ -1,8 +1,8 @@
-# Claude Assistant — Core
+# Assistant — Core
 
 [English](README.md) · **Français**
 
-Le cœur commun des plug-ins **Claude Assistant** d'Aggio Labs : tout ce qui ne dépend d'aucun logiciel d'Autodesk. Les plug-ins AutoCAD et Revit sont construits dessus, si bien que le code partagé n'est écrit qu'une fois.
+Le cœur commun des plug-ins de l'**Assistant Aggio Labs** : tout ce qui ne dépend d'aucun logiciel d'Autodesk. Les plug-ins AutoCAD et Revit sont construits dessus, si bien que le code partagé n'est écrit qu'une fois.
 
 > **État : en construction.** L'Assistant est en train de sortir de [DynALisp](https://github.com/samagior/DynALisp), où il est né. Le cœur est ici, avec son historique ; le plug-in AutoCAD vient ensuite.
 
@@ -39,14 +39,14 @@ Il faut le SDK .NET 10 (et le runtime .NET 8 pour les tests sous .NET 8). Le paq
 
 La CI construit et teste chaque push. Un tag `v<version>` publie cette version sur nuget.org par publication de confiance : une stratégie du propriétaire sur nuget.org fait confiance à ce dépôt, et le secret `NUGET_USER` nomme son membre. Aucune clé d'API n'est conservée.
 
-## La famille Claude Assistant
+## La famille de l'Assistant Aggio Labs
 
 | Dépôt | Rôle |
 |---|---|
-| [ClaudeAssistant-Core](https://github.com/Aggio-Labs/ClaudeAssistant-Core) | Le cœur commun, sans dépendance à un logiciel d'Autodesk |
-| [ClaudeAssistant-forAutocad](https://github.com/Aggio-Labs/ClaudeAssistant-forAutocad) | Le plug-in AutoCAD |
-| [ClaudeAssistant-forRevit](https://github.com/Aggio-Labs/ClaudeAssistant-forRevit) | Le plug-in Revit (plus tard) |
-| [Autodesk-forClaudeAssistant](https://github.com/Aggio-Labs/Autodesk-forClaudeAssistant) | Le plugin de l'annuaire de Claude |
+| [Assistant-Core](https://github.com/Aggio-Labs/Assistant-Core) | Le cœur commun, sans dépendance à un logiciel d'Autodesk |
+| [Assistant-forAutocad](https://github.com/Aggio-Labs/Assistant-forAutocad) | Le plug-in AutoCAD |
+| [Assistant-forRevit](https://github.com/Aggio-Labs/Assistant-forRevit) | Le plug-in Revit (plus tard) |
+| [AutodeskConnector-forClaude](https://github.com/Aggio-Labs/AutodeskConnector-forClaude) | Le plugin de l'annuaire de Claude |
 
 ## Licence
 
