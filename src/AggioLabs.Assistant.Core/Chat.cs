@@ -47,12 +47,12 @@ using System.Threading;
 
 namespace AggioLabs.Assistant.Core
 {
-    public sealed class Chat
+    public sealed class Chat : IChat
     {
         public string Exe;
-        public string Model = "sonnet";
+        public string Model { get; set; } = "sonnet";
         public string SessionId { get; private set; }
-        public readonly List<KeyValuePair<string, string>> Transcript = new List<KeyValuePair<string, string>>();   // role, text
+        public List<KeyValuePair<string, string>> Transcript { get; } = new List<KeyValuePair<string, string>>();   // role, text
         public bool Busy { get; private set; }
 
         public event Action<string> Delta;         // text written so far added to the message

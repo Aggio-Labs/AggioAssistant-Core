@@ -43,6 +43,8 @@ namespace AggioLabs.Assistant.Core
         public string Name, Description, Activity;
         public Dictionary<string, object> Schema;
         public bool Writes;
+        // answers an image (capture_view): given only to a model that sees images
+        public bool Image;
 
         public Dictionary<string, object> Mcp() => new Dictionary<string, object>
         {
