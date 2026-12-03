@@ -49,6 +49,9 @@ namespace AggioLabs.Assistant.Core
             ["name"] = Name,
             ["description"] = Description,
             ["inputSchema"] = Schema ?? new Dictionary<string, object> { ["type"] = "object", ["properties"] = new Dictionary<string, object>() },
+            // what a client shows of it (ChatGPT asks before a tool not read only); the card
+            // of the palette is asked for a write whatever the client does
+            ["annotations"] = new Dictionary<string, object> { ["readOnlyHint"] = !Writes, ["destructiveHint"] = Writes },
         };
     }
 

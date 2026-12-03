@@ -162,11 +162,40 @@ namespace AggioLabs.Assistant.Core.Tests
         }
 
         [Fact]
-        public void RefusesAWriteNotApproved()
+        public void AsksTheCardOfAWriteCalledWithoutApprove()
         {
+            // another MCP client never calls approve: the card is shown when the tool is called
+            var w = Call("write_thing", new Dictionary<string, object> { ["id"] = "C3" });
+            Assert.Equal(false, JsonText.Get(w, "result", "isError"));
+            Assert.Equal("Write C3", Assert.Single(_host.Asked).Title);
+            Assert.Equal("drawing 1", JsonText.Text(JsonText.Parse(TextOf(w)), "changed"));
+        }
+
+        [Fact]
+        public void RefusesAWriteTheUserRefuses()
+        {
+            _host.Answer = "deny";
             var r = Call("write_thing", new Dictionary<string, object>(), "use-1");
             Assert.Equal(true, JsonText.Get(r, "result", "isError"));
-            Assert.Contains("not approved", TextOf(r));
+            Assert.Contains("refused", TextOf(r));
+            Assert.DoesNotContain("write_thing", _host.Calls);
+        }
+
+        [Fact]
+        public void RefusesAWriteTheHostRefusesWithoutACard()
+        {
+            _host.Refused = "Allow Lisp is off.";
+            var r = Call("write_thing", new Dictionary<string, object>());
+            Assert.Equal("Allow Lisp is off.", TextOf(r));
+            Assert.Empty(_host.Asked);
+        }
+
+        [Fact]
+        public void MarksTheToolsThatOnlyRead()
+        {
+            var tools = (List<object>)JsonText.Get(Rpc("tools/list"), "result", "tools");
+            Assert.Equal(true, JsonText.Get(tools[0], "annotations", "readOnlyHint"));
+            Assert.Equal(false, JsonText.Get(tools[1], "annotations", "readOnlyHint"));
         }
 
         [Fact]
@@ -182,9 +211,12 @@ namespace AggioLabs.Assistant.Core.Tests
             Assert.Equal("Write B2", Assert.Single(_host.Asked).Title);
             var w = Call("write_thing", new Dictionary<string, object> { ["id"] = "B2" }, "use-2");
             Assert.Equal("drawing 1", JsonText.Text(JsonText.Parse(TextOf(w)), "changed"));
-            // the approval is taken once:
+            Assert.Single(_host.Asked);
+            // the approval is taken once: the same call again asks again
+            _host.Answer = "deny";
             var again = Call("write_thing", new Dictionary<string, object> { ["id"] = "B2" }, "use-2");
             Assert.Equal(true, JsonText.Get(again, "result", "isError"));
+            Assert.Equal(2, _host.Asked.Count);
         }
     }
 }

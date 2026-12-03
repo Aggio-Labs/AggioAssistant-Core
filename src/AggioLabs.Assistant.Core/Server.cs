@@ -158,17 +158,10 @@ namespace AggioLabs.Assistant.Core
                     var name = JsonText.Text(m, "params", "name") ?? "";
                     var args = JsonText.Get(m, "params", "arguments") as Dictionary<string, object> ?? new Dictionary<string, object>();
                     var useId = JsonText.Text(m, "params", "_meta", "claudecode/toolUseId");
-                    bool isError = false;
-                    object answer;
-                    try { answer = name == "approve" ? Approvals.Approve(args) : CoreHost.Current.Call(name, args, useId); }
-                    catch (ToolError e) { answer = e.Message; isError = true; }
-                    catch (Exception e) { answer = "Error: " + e.Message; isError = true; }
-                    return Result(id, new Dictionary<string, object>
-                    {
-                        ["content"] = answer as List<object>
-                            ?? new List<object> { new Dictionary<string, object> { ["type"] = "text", ["text"] = answer as string ?? "" } },
-                        ["isError"] = isError,
-                    });
+                    var run = name == "approve"
+                        ? ToolCalls.Result(() => Approvals.Approve(args))
+                        : ToolCalls.Run(name, args, useId);
+                    return Result(id, new Dictionary<string, object> { ["content"] = run.Content, ["isError"] = run.IsError });
                 default:
                     return Error(id, -32601, "Method not found: " + method);
             }
