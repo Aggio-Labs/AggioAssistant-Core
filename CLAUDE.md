@@ -6,11 +6,13 @@ The core shared by the Claude Assistant plug-ins of Aggio Labs (AutoCAD now, Rev
 
 - It knows **no application of Autodesk**: no reference to AutoCAD or Revit, no word of their API. What an application gives goes through `IHost` (and `IHostView` for the palette), filled by its plug-in and given to `CoreHost.Current`.
 - Claude Code is the one **signed in by the user** (their own Claude account), never the API with a key of the user, run isolated (`Cli.Isolated`); nothing changes the host's document without the user's click (`Approvals`). A change that weakens either is never made without the user's explicit agreement.
+- **Other models** (`ModelCatalog`, `ApiChat`) are a choice of the user, beside Claude: a local model of **Ollama** (Qwen3, Llama), on their computer, with no account nor key; **GPT** of OpenAI with the user's own API key. A model of an API is never Claude: Claude is always reached through Claude Code. A key of the user is typed by them, kept encrypted for their Windows account (`Preferences`, DPAPI), sent only to its provider, never written in clear, logged or shown; a model billed for each use is refused until the user ticks **Allow pay-per-use billing** (off on a new installation). A model not yet tried in the application is a **preview** (`Preview`), hidden until the host shows it (`ModelCatalog.ShowPreview`).
+- Every model reaches the tools of the host one way, **`ToolCalls.Run`**: a read runs, a write shows its card first (`Approvals.Ensure`) unless `approve` allowed it already. The MCP server asks the card itself, so a client that never calls `approve` is asked too.
 - The MCP server listens on `127.0.0.1` only, every request carries the token of the session, given to Claude Code in a variable of its process, never on its command line or on disk.
 - The view (`ChatView.cs`, WPF) is built only for the `-windows` targets; everything else builds for `net8.0` and `net10.0` too, so the tests run anywhere.
 - A public type never takes the name of a namespace a host may bring (`JsonText`, not `Json`: AutoCAD has a namespace `Json`), nor the last segment of a plug-in's namespace (`CoreHost`, not `Assistant`).
 
-*Why: the same core runs in every Autodesk application, so it can only depend on what they all share; the user pays for and controls Claude, so the Assistant never acts on their behalf without asking.*
+*Why: the same core runs in every Autodesk application, so it can only depend on what they all share; the user pays for and controls Claude, so the Assistant never acts on their behalf without asking. Samuel chose to offer GPT, Qwen3 and Llama beside Claude (2026-12-03): with an API key, every use is billed to the user, so it is their explicit choice, and the card that approves a change must not depend on the client or the model that asks for it.*
 
 ## Tests
 

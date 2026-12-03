@@ -38,16 +38,28 @@ namespace AggioLabs.Assistant.Core.Tests
         public string TokenVariable => "FAKE_ASSISTANT_TOKEN";
         public string Workspace { get; } = Path.Combine(Path.GetTempPath(), "AggioLabsAssistantTests", Guid.NewGuid().ToString("N"));
 
-        public List<ToolSpec> Tools() => new List<ToolSpec>
+        public bool WithImage;
+
+        public List<ToolSpec> Tools()
         {
-            new ToolSpec { Name = "read_thing", Description = "Reads a thing" },
-            new ToolSpec { Name = "write_thing", Description = "Writes a thing", Writes = true },
-        };
+            var l = new List<ToolSpec>
+            {
+                new ToolSpec { Name = "read_thing", Description = "Reads a thing" },
+                new ToolSpec { Name = "write_thing", Description = "Writes a thing", Writes = true },
+            };
+            if (WithImage) l.Add(new ToolSpec { Name = "see_thing", Description = "A picture of a thing", Image = true });
+            return l;
+        }
 
         public object Call(string name, Dictionary<string, object> args, string useId)
         {
             Calls.Add(name);
             if (name == "read_thing") return JsonText.Write(new Dictionary<string, object> { ["thing"] = JsonText.Text(args, "id") ?? "none" });
+            if (name == "see_thing") return new List<object>
+            {
+                new Dictionary<string, object> { ["type"] = "image", ["mimeType"] = "image/png", ["data"] = "AAAA" },
+                new Dictionary<string, object> { ["type"] = "text", ["text"] = "a view" },
+            };
             if (name == "write_thing") return JsonText.Write(new Dictionary<string, object> { ["changed"] = Approvals.Take(name, useId) });
             throw new ToolError("Unknown tool: " + name);
         }
