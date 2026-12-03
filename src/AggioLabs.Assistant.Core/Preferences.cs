@@ -133,7 +133,7 @@ namespace AggioLabs.Assistant.Core
                 var e = new Blob { Size = Entropy.Length, Data = hEn.AddrOfPinnedObject() };
                 Blob o;
                 bool ok = protect
-                    ? CryptProtectData(ref a, "Aggio Assistant", ref e, IntPtr.Zero, IntPtr.Zero, UiForbidden, out o)
+                    ? CryptProtectData(ref a, "AggioAssistant", ref e, IntPtr.Zero, IntPtr.Zero, UiForbidden, out o)
                     : CryptUnprotectData(ref a, IntPtr.Zero, ref e, IntPtr.Zero, IntPtr.Zero, UiForbidden, out o);
                 if (!ok) throw new InvalidOperationException("Unable to " + (protect ? "encrypt" : "decrypt") + " the API key (" + Marshal.GetLastWin32Error() + ").");
                 try
