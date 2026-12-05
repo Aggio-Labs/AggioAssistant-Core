@@ -247,6 +247,17 @@ namespace AggioLabs.Assistant.Core.Tests
         }
 
         [Fact]
+        public void ListensAgainAtOnceAfterStop()
+        {
+            for (int i = 0; i < 5; i++)
+            {
+                Pipe.Stop();
+                Assert.True(Pipe.Start());
+                Assert.Equal("fake", JsonText.Text(Connect().Init(), "result", "serverInfo", "name"));
+            }
+        }
+
+        [Fact]
         public void EndsEveryConnectionWhenItStops()
         {
             var c = Connect();

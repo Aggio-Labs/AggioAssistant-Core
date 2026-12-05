@@ -46,6 +46,10 @@ namespace AggioLabs.Assistant.Core
         public const string Prefix = "aggioassistant-";
 
         static CancellationTokenSource _stop;
+        // the instance waiting for the next connection, closed by Stop at once: left to its
+        // thread, a client could still connect to it after Stop, then lose it (Pipe is broken)
+        static NamedPipeServerStream _waiting;
+        static readonly object _lock = new object();
 
         // The name of the pipe of this process: the bridge finds it by its prefix and server.
         public static string Name => Prefix + CoreHost.Current.ServerName + "-" + Environment.ProcessId;
@@ -70,6 +74,11 @@ namespace AggioLabs.Assistant.Core
             var s = _stop;
             _stop = null;
             try { s?.Cancel(); } catch { }
+            lock (_lock)
+            {
+                try { _waiting?.Dispose(); } catch { }
+                _waiting = null;
+            }
             Clients.DisconnectAll();
         }
 
@@ -80,9 +89,19 @@ namespace AggioLabs.Assistant.Core
                 NamedPipeServerStream p = null;
                 try
                 {
-                    p = new NamedPipeServerStream(name, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances,
-                        PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                    lock (_lock)
+                    {
+                        if (stop.IsCancellationRequested) return;
+                        p = new NamedPipeServerStream(name, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances,
+                            PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                        _waiting = p;
+                    }
                     p.WaitForConnectionAsync(stop).GetAwaiter().GetResult();
+                    lock (_lock)
+                    {
+                        if (_waiting == p) _waiting = null;
+                        if (stop.IsCancellationRequested) { p.Dispose(); return; }
+                    }
                 }
                 catch
                 {
