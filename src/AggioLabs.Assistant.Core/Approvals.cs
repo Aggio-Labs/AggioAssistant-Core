@@ -29,6 +29,9 @@
 // A client that never calls approve (another MCP client, the models of an API: Models.cs)
 // gets the same card when the tool is called (Ensure, from ToolCalls.Run): the card first, the
 // change only once allowed, so no client and no model can change the drawing without it.
+// An agent outside the application (Clients.cs) keeps its approvals apart: its name is on its
+// cards, Allow for this session lasts until it disconnects, and New chat of the palette
+// forgets only those of the palette.
 
 using System;
 using System.Collections.Generic;
@@ -38,15 +41,28 @@ namespace AggioLabs.Assistant.Core
 {
     public static class Approvals
     {
-        // tool_use_id -> the target approved for that call
+        // <client>tool_use_id -> the target approved for that call
         static readonly Dictionary<string, object> _approved = new Dictionary<string, object>();
-        // the tools allowed for this chat (Allow for this chat), until New chat
+        // <client>tool: the tools allowed for this chat (Allow for this chat), until New chat,
+        // or for the connection of an external client
         static readonly HashSet<string> _always = new HashSet<string>();
 
-        public static void Forget()
+        // The keys of a client start with its id and a bar; those of the palette with nothing.
+        static string Key(Client c) => c == null ? "" : c.Id + "|";
+
+        // Forgets the approvals of the palette (New chat), or of one client (it disconnected).
+        public static void Forget(Client client = null)
         {
-            lock (_approved) { _approved.Clear(); _always.Clear(); }
+            var k = Key(client);
+            lock (_approved)
+            {
+                foreach (var a in _approved.Keys.Where(x => Mine(x, k)).ToList()) _approved.Remove(a);
+                _always.RemoveWhere(x => Mine(x, k));
+            }
         }
+
+        static bool Mine(string key, string prefix) =>
+            prefix == "" ? key.IndexOf('|') < 0 : key.StartsWith(prefix, StringComparison.Ordinal);
 
         public static ToolSpec Spec() => new ToolSpec
         {
@@ -72,30 +88,36 @@ namespace AggioLabs.Assistant.Core
             var useId = JsonText.Text(a, "tool_use_id");
             var prefix = CoreHost.Prefix;
             var tool = full.StartsWith(prefix, StringComparison.Ordinal) ? full.Substring(prefix.Length) : null;
-            var why = Decide(tool, input, useId);
+            var why = Decide(tool, input, useId, null);
             return why != null ? Deny(why) : JsonText.Write(new Dictionary<string, object> { ["behavior"] = "allow", ["updatedInput"] = input });
         }
 
         // A tool that writes, called without approve (ToolCalls.Run): its card now, unless this
         // call (useId) was approved already; a ToolError when it is not allowed. Answers the id
         // the approval is kept under, for Take.
-        public static string Ensure(string tool, Dictionary<string, object> input, string useId)
+        // An external client (Clients.cs) passes itself: its id is kept with its approvals, so
+        // no other client can take them.
+        public static string Ensure(string tool, Dictionary<string, object> input, string useId, Client client = null)
         {
             var host = CoreHost.Current;
+            var k = Key(client);
+            if (useId != null) useId = k + useId;
             if (!host.Tools().Any(t => t.Writes && t.Name == tool)) return useId;
-            lock (_approved)
-                if ((useId != null && _approved.ContainsKey(useId)) || (useId == null && _approved.ContainsKey("tool:" + tool)))
-                    return useId;
-            var id = useId ?? ("call:" + Guid.NewGuid().ToString("N"));
-            var why = Decide(tool, input ?? new Dictionary<string, object>(), id);
+            if (client == null)
+                lock (_approved)
+                    if ((useId != null && _approved.ContainsKey(useId)) || (useId == null && _approved.ContainsKey("tool:" + tool)))
+                        return useId;
+            var id = useId ?? (k + "call:" + Guid.NewGuid().ToString("N"));
+            var why = Decide(tool, input ?? new Dictionary<string, object>(), id, client);
             if (why != null) throw new ToolError(why);
             return id;
         }
 
         // The card of a write and its answer, the target kept under useId when allowed; the
         // reason it is not allowed, null when it is.
-        static string Decide(string tool, Dictionary<string, object> input, string useId)
+        static string Decide(string tool, Dictionary<string, object> input, string useId, Client client)
         {
+            var k = Key(client);
             var host = CoreHost.Current;
             if (tool == null || !host.Tools().Any(t => t.Writes && t.Name == tool))
                 return "Only the tools of the drawing are allowed here.";
@@ -110,10 +132,11 @@ namespace AggioLabs.Assistant.Core
             }
             catch (ToolError e) { return e.Message; }
             card.Tool = tool;
+            card.Client = client?.Label;
             bool always;
-            lock (_approved) always = _always.Contains(tool) && card.AllowAlways;
+            lock (_approved) always = _always.Contains(k + tool) && card.AllowAlways;
             string answer = always ? "allow" : host.Ask(card);
-            if (answer == "always" && card.AllowAlways) { lock (_approved) _always.Add(tool); answer = "allow"; }
+            if (answer == "always" && card.AllowAlways) { lock (_approved) _always.Add(k + tool); answer = "allow"; }
             else if (answer == "always") answer = "allow";
             if (answer != "allow") return answer == "busy" ? "The palette is not open: nothing was changed." : "The user refused this change. Do not try it again unless they ask.";
             lock (_approved) _approved[useId ?? ("tool:" + tool)] = target;

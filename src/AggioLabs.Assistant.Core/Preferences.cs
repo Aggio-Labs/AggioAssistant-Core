@@ -16,7 +16,8 @@
 //
 // Kept in the working folder of the host (Cli.Workspace), for this user of Windows only:
 //   - Preferences.json: the model chosen (its id), whether pay-per-use billing is allowed
-//     (off until the user turns it on) and the address of Ollama;
+//     (off until the user turns it on), the address of Ollama and whether agents outside
+//     the application may ask to connect (off until the user turns it on);
 //   - OpenAI.key: the API key of OpenAI, encrypted for this user of Windows (DPAPI), never in
 //     clear on the disk, in a setting or in a message, and never sent anywhere but to OpenAI.
 // Claude Code keeps nothing here: it runs with no tool, so it reads no file of this folder.
@@ -66,6 +67,15 @@ namespace AggioLabs.Assistant.Core
         {
             get => JsonText.Get(Read(), "payPerUse") is bool b && b;
             set => Write("payPerUse", value);
+        }
+
+        // Agents outside the application (Claude Code in a project folder, Codex...) allowed
+        // to ask for a connection by the named pipe of the server (Pipe.cs): off until the user
+        // turns it on; each connection is still approved on a card (Clients.cs).
+        public static bool ExternalAgents
+        {
+            get => JsonText.Get(Read(), "externalAgents") is bool b && b;
+            set => Write("externalAgents", value);
         }
 
         public static string OllamaUrl

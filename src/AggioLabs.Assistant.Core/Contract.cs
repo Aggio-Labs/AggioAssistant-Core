@@ -24,7 +24,9 @@
 // A tool is described by a ToolSpec: its name, what it does, the JSON Schema of its input,
 // and whether it writes. A tool that reads is allowed without asking; a tool that writes is
 // approved by the user on a card first (Approvals.Approve), the card made by the host
-// (Summary), which may refuse it before any card (Refuse).
+// (Summary), which may refuse it before any card (Refuse). An agent outside the application
+// (Claude Code in a project folder, Codex...) reaches the same tools by the named pipe of the
+// server (Pipe.cs), once the user allowed it (Clients.cs); its writes get the same cards.
 
 using System;
 using System.Collections.Generic;
@@ -65,6 +67,9 @@ namespace AggioLabs.Assistant.Core
         public object Objects;
         public bool Highlighted;
         public bool AllowAlways = true;
+        // the agent that asks, when it is not the chat of the palette (an external client:
+        // Clients.cs), shown on the card; null: the palette
+        public string Client;
     }
 
     // An on/off choice of the palette menu (Allow Lisp).
