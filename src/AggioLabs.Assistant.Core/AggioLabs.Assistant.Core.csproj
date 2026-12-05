@@ -24,12 +24,12 @@
     <Deterministic>true</Deterministic>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
 
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
     <PackageId>AggioLabs.Assistant.Core</PackageId>
     <Authors>Aggio Labs</Authors>
     <Company>Aggio Labs</Company>
     <Copyright>Copyright (C) 2026 Samuel Martineau</Copyright>
-    <Description>The core of the Claude Assistant plug-ins of Aggio Labs for Autodesk software: runs Claude Code signed in by the user (or a local model of Ollama, or GPT with the user's key), serves the tools of the host application over a local MCP server, and asks the user before every change.</Description>
+    <Description>The core of the Claude Assistant plug-ins of Aggio Labs for Autodesk software: runs Claude Code signed in by the user (or a local model of Ollama, or GPT with the user's key), serves the tools of the host application over a local MCP server, to the palette and to the agents the user lets in, and asks the user before every change.</Description>
     <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/Aggio-Labs/ClaudeAssistant-Core</PackageProjectUrl>
     <RepositoryUrl>https://github.com/Aggio-Labs/ClaudeAssistant-Core</RepositoryUrl>
