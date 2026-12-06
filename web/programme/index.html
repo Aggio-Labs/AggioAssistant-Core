@@ -3444,7 +3444,7 @@ function roomById(id) { return doc.rooms.find((r) => r.id === id); }
 function radius(r) { if (r.isModel) return r.size || 170; return Math.max(16, Math.sqrt((roomArea(r) * (r.count || 1)) / Math.PI) * PX_PER_M); }
 // A circulation bubble (a passage, a common corridor) has no area of its own: the plan sizes it. Its
 // estimate is the share of its floor's gross minus net area (grossFactor, set by the type of building).
-function roomArea(r) { return r.circulation ? circEstimate(r) : r.area; }
+function roomArea(r) { return r.circulation ? circEstimate(r) : r.vertical ? shaftArea(r) : r.area; }
 function circEstimate(r) {
   const lv = levelsOf(r)[0], f = doc.project.grossFactor || 1;
   const on = doc.rooms.filter((x) => onLevel(x, lv));
@@ -3556,6 +3556,35 @@ function circPlace(added) {
 // each floor it serves (levels, all when absent), at the same place on each: rooms of any floor link
 // to it, and its area counts on each floor.
 const VERTICALS = { stair: "Escalier", elevator: "Ascenseur" };
+// ---------- stair and elevator shafts ----------
+// A stair or an elevator has fixed dimensions, those of its shaft, set by the fire-safety and access
+// rules for the building (more than three storeys, or a tower: exit stairs and stretcher elevators),
+// changed in Projet (project.shafts). w x d in metres: a stair w wide (its two flights and the well)
+// and d long (flights and landings); an elevator w wide per car, d deep.
+const SHAFTS = [
+  { id: "stair-tall", name: "Cage d'escalier d'issue (plus de 3 étages)", w: 3.0, d: 6.0, src: "CNB / CCQ 3.4.3.2 : volées d'au moins 1 100 mm ; 3.4.6.4 : paliers au moins aussi longs que la largeur ; 3.4.4.1 : cage séparée par des murs coupe-feu ; cage type de deux volées, hors tout" },
+  { id: "stair-low", name: "Cage d'escalier commun (3 étages ou moins)", w: 2.4, d: 5.0, src: "CNB 9.8.2.1 : escalier commun d'au moins 900 mm ; deux volées et leurs paliers, hors tout" },
+  { id: "stair-house", name: "Escalier d'une maison", w: 2.0, d: 2.9, src: "CNB 9.8.2.1 : escalier d'un logement d'au moins 860 mm ; escalier en U de deux volées" },
+  { id: "elevator-tall", name: "Gaine d'ascenseur par cabine (plus de 3 étages)", w: 2.5, d: 2.6, src: "CNB / CCQ 3.5.4.1 : au moins un ascenseur pour une civière de 2 010 × 610 mm ; gaine type d'une cabine de 1 600 kg (CSA B44)" },
+  { id: "elevator-low", name: "Gaine d'ascenseur par cabine (3 étages ou moins)", w: 2.1, d: 2.2, src: "CSA B44 / B355 : cabine accessible d'environ 1,1 × 1,4 m ; gaine type" }
+];
+function storeysAbove() { return doc.levels.filter((l) => (l.elevation || 0) >= 0).reduce((a, l) => a + (l.count || 1), 0); }
+function shaftKind(r) {
+  const tall = doc.project.type === "apartment-tower" || storeysAbove() > 3;
+  return r.vertical === "elevator" ? (tall ? "elevator-tall" : "elevator-low") : doc.project.type === "single-family" ? "stair-house" : tall ? "stair-tall" : "stair-low";
+}
+// Cars of an elevator bubble: its own number, else the one in its name (Ascenseurs (2)).
+function shaftCars(r) { if (r.vertical !== "elevator") return 1; const m = String(r.name).match(/\((\d+)\)/); return Math.max(1, Math.round(r.cars || (m ? +m[1] : 1))); }
+function shaftDims(r) {
+  const k = SHAFTS.find((x) => x.id === shaftKind(r)), o = (doc.project.shafts || {})[k.id] || {};
+  return { w: (o.w ?? k.w) * shaftCars(r), d: o.d ?? k.d, k };
+}
+function shaftArea(r) { const x = shaftDims(r); return x.w * x.d; }
+// In a core with an elevator the stair lies along the core (its long side), as deep as the elevator;
+// a core of stairs only stands them across, so the core is narrow and its landing beside it.
+function coreLie(verticals) { return verticals.some((r) => r.vertical === "elevator"); }
+function coreW(r, lie) { const x = shaftDims(r); return r.vertical === "stair" ? (lie ? Math.max(x.w, x.d) : Math.min(x.w, x.d)) : x.w; }
+function coreD(r, lie) { const x = shaftDims(r); return r.vertical === "stair" ? (lie ? Math.min(x.w, x.d) : Math.max(x.w, x.d)) : x.d; }
 const VERT_ICON = {
   stair: '<path d="M-8,7 H-4 V3 H0 V-1 H4 V-5 H8" />',
   elevator: '<rect x="-7" y="-8" width="14" height="16" rx="2" /><path d="M-3,-1 L0,-5 L3,-1 Z M-3,2 L0,6 L3,2 Z" fill="currentColor" />'
@@ -3610,7 +3639,7 @@ function createModel(u) {
 function floorsOf(id) { const l = levelById(id); return l && l.count > 1 ? l.count : 1; }
 function floorsServed(r) { return levelsOf(r).reduce((n, id) => n + floorsOf(id), 0); }
 // Area of a room in the whole building: its count, times the floors it stands on.
-function areaOf(r) { return r.circulation ? 0 : r.area * (r.count || 1) * (r.vertical ? Math.max(1, floorsServed(r)) : floorsOf(levelsOf(r)[0])); }
+function areaOf(r) { return r.circulation ? 0 : (r.vertical ? shaftArea(r) : r.area) * (r.count || 1) * (r.vertical ? Math.max(1, floorsServed(r)) : floorsOf(levelsOf(r)[0])); }
 function unitsOf(r) { return r.unit ? (r.count || 1) * floorsOf(levelsOf(r)[0]) : 0; }
 function levelLabel(l) { return l.name + (l.count > 1 ? " ×" + l.count : ""); }
 function setLevel(id) {
@@ -4049,7 +4078,7 @@ function drawRoom(g, r) {
     const t = el("text", { "text-anchor": "middle", "font-size": size, "font-weight": 600, fill: "#111", y: size * 0.6 }, grp); t.textContent = r.name;
     const n = floorsServed(r);
     const u = el("text", { "text-anchor": "middle", "font-size": size - 2, fill: "#222", y: size * 1.8 }, grp);
-    u.textContent = fmt(r.area) + " m²" + (n > 1 ? ` × ${n}` : "");
+    u.textContent = fmt(shaftArea(r)) + " m²" + (n > 1 ? ` × ${n}` : "");
     return;
   }
   el("circle", { r: R, fill: colorOf(r), "fill-opacity": r.exterior ? 0.35 : 0.85, ...strokeAttrs,
@@ -4165,7 +4194,7 @@ function renderAreas() {
     if (!g.rooms.length) continue;
     const sum = g.rooms.reduce((s, r) => s + areaOf(r), 0);
     h += `<tr class="zone"><td><span class="chip" style="background:${esc(g.z.color)}">${esc(g.z.name)}</span></td><td></td><td></td><td class="n">${fmt(sum)}</td></tr>`;
-    for (const r of g.rooms) if (r.circulation) h += `<tr><td>${esc(r.name)} <span class='hint'>(${esc(levelById(levelsOf(r)[0])?.name || "")})</span></td><td class="n">${floorsOf(levelsOf(r)[0])}</td><td class="n">≈ ${fmt(circEstimate(r))}</td><td class="n hint">dans le brut</td></tr>`; else h += `<tr><td>${esc(r.name)}${r.exterior ? " <span class='hint'>(hors brut)</span>" : ""}${r.vertical ? ` <span class='hint'>(${floorsServed(r)} étages)</span>` : floorsOf(levelsOf(r)[0]) > 1 ? ` <span class='hint'>(× ${floorsOf(levelsOf(r)[0])} étages)</span>` : ""}</td><td class="n">${r.vertical ? floorsServed(r) : (r.count || 1) * floorsOf(levelsOf(r)[0])}</td><td class="n">${fmt(r.area)}</td><td class="n">${fmt(areaOf(r))}</td></tr>`;
+    for (const r of g.rooms) if (r.circulation) h += `<tr><td>${esc(r.name)} <span class='hint'>(${esc(levelById(levelsOf(r)[0])?.name || "")})</span></td><td class="n">${floorsOf(levelsOf(r)[0])}</td><td class="n">≈ ${fmt(circEstimate(r))}</td><td class="n hint">dans le brut</td></tr>`; else h += `<tr><td>${esc(r.name)}${r.exterior ? " <span class='hint'>(hors brut)</span>" : ""}${r.vertical ? ` <span class='hint'>(${floorsServed(r)} étages)</span>` : floorsOf(levelsOf(r)[0]) > 1 ? ` <span class='hint'>(× ${floorsOf(levelsOf(r)[0])} étages)</span>` : ""}</td><td class="n">${r.vertical ? floorsServed(r) : (r.count || 1) * floorsOf(levelsOf(r)[0])}</td><td class="n">${fmt(roomArea(r))}</td><td class="n">${fmt(areaOf(r))}</td></tr>`;
   }
   h += `<tr class="total"><td>Superficie nette habitable</td><td></td><td></td><td class="n">${fmt(t.net)}</td></tr>`;
   h += `<tr><td>Coefficient brut / net</td><td></td><td></td><td class="n">× ${fmt(t.f)}</td></tr>`;
@@ -4175,7 +4204,7 @@ function renderAreas() {
   if (doc.levels.length > 1) {
     h += `<tr class="zone"><td>Par étage</td><td></td><td></td><td class="n">m² nets</td></tr>`;
     for (const l of doc.levels) {
-      const sum = doc.rooms.filter((r) => !r.exterior && onLevel(r, l.id)).reduce((s, r) => s + r.area * (r.count || 1), 0);
+      const sum = doc.rooms.filter((r) => !r.exterior && onLevel(r, l.id)).reduce((s, r) => s + (r.vertical ? shaftArea(r) : r.area) * (r.count || 1), 0);
       h += `<tr><td>${esc(l.name)}</td><td class="n">${l.count > 1 ? "× " + l.count : ""}</td><td class="n">${l.count > 1 ? fmt(sum) : ""}</td><td class="n">${fmt(sum * (l.count || 1))}</td></tr>`;
     }
   }
@@ -4187,7 +4216,7 @@ function renderSheets() {
   const out = doc.rooms.map((r) => {
     const z = zoneOf(r), lv = (doc.levels || []).find((l) => l.id === r.level);
     const meta = [r.vertical ? VERTICALS[r.vertical] : null, z ? z.name : "Sans zone",
-      r.vertical ? "dessert " + levelsOf(r).map((i) => levelById(i)?.name).filter(Boolean).join(", ") : lv ? lv.name : null, r.circulation ? "circulation, superficie calculée sur le plan" : (r.count > 1 ? r.count + " × " : "") + fmt(r.area) + " m²",
+      r.vertical ? "dessert " + levelsOf(r).map((i) => levelById(i)?.name).filter(Boolean).join(", ") : lv ? lv.name : null, r.circulation ? "circulation, superficie calculée sur le plan" : r.vertical ? (() => { const x = shaftDims(r); return `cage ${fmt(x.w)} × ${fmt(x.d)} m, ${fmt(x.w * x.d)} m² par étage`; })() : (r.count > 1 ? r.count + " × " : "") + fmt(r.area) + " m²",
       r.areaMin || r.areaMax ? `de ${fmt(r.areaMin || r.area)} à ${fmt(r.areaMax || r.area)} m²` : null,
       r.minWidth ? `largeur min. ${fmt(r.minWidth)} m` : null,
       r.orientation && r.orientation.length ? "orientée " + r.orientation.map((d) => DIRS[d]).join(", ") : null,
@@ -4473,6 +4502,11 @@ function projectPanel(s) {
       <input data-lvl="${i}" data-f="count" type="number" min="1" step="1" value="${esc(l.count || 1)}" title="Nombre d'étages identiques" style="flex:0 0 52px">
       <button data-lvldel="${esc(l.id)}" title="${used ? "Des pièces sont à cet étage" : "Retirer l'étage"}" style="flex:0 0 34px"${used ? " disabled" : ""}>×</button></div>`; }).join("")}
     <button id="addLevel">+ Étage</button></section>
+    <section><h2>Cages d'escalier et d'ascenseur</h2>
+    <p class="hint">Dimensions fixes, hors tout, selon la sécurité incendie et l'accès ; le plan et les superficies les prennent telles quelles. Une tour, ou plus de 3 étages hors sol, prend les lignes « plus de 3 étages ».</p>
+    <table class="mins"><tr><th>Cage</th><th>Largeur (m)</th><th>Longueur (m)</th></tr>
+    ${SHAFTS.map((k) => { const o = (p.shafts || {})[k.id] || {}; return `<tr title="${esc(k.src)}"><td>${esc(k.name)}</td><td><input data-shaft="${k.id}" data-f="w" type="number" step="0.05" min="1" value="${esc(o.w ?? k.w)}"></td><td><input data-shaft="${k.id}" data-f="d" type="number" step="0.05" min="1" value="${esc(o.d ?? k.d)}"></td></tr>`; }).join("")}</table>
+    <p class="hint">Survole une ligne pour sa source (CNB, CCQ chapitre Bâtiment, CSA B44).</p></section>
     <section><h2>Dimensions minimales</h2>
     <p class="hint">Par type de pièce, la largeur la plus étroite et la superficie qu'une pièce doit avoir ; le plan s'y tient et signale ce qui n'y est pas.</p>
     <table class="mins"><tr><th>Type</th><th>Largeur (m)</th><th>m²</th></tr>
@@ -4512,6 +4546,14 @@ function projectPanel(s) {
     p[k] = i.type === "number" ? num(i.value) : i.value || undefined;
     changed(false);
   }));
+  s.querySelectorAll("[data-shaft]").forEach((i) => i.addEventListener("change", () => {
+    const k = SHAFTS.find((m) => m.id === i.dataset.shaft), f = i.dataset.f, v = i.value === "" ? undefined : num(i.value);
+    const all = p.shafts = p.shafts || {}, o = all[k.id] = all[k.id] || {};
+    if (v === undefined || v === k[f]) delete o[f]; else o[f] = v;
+    if (!Object.keys(o).length) delete all[k.id];
+    if (!Object.keys(all).length) delete p.shafts;
+    changed(false);
+  }));
   s.querySelectorAll("[data-min]").forEach((i) => i.addEventListener("change", () => {
     const k = ROOM_MINIMUMS.find((m) => m.id === i.dataset.min), f = i.dataset.f, v = i.value === "" ? undefined : num(i.value);
     const all = p.minimums = p.minimums || {}, o = all[k.id] = all[k.id] || {};
@@ -4535,7 +4577,7 @@ function roomPanel(s, r) {
   const nm = roomNorm(r);
   const normHint = nm ? `<p class="hint">Minimum ${esc(nm.name.toLowerCase())} : largeur ${fmt(nm.minWidth)} m${nm.minArea ? `, ${fmt(nm.minArea)} m²` : ""} (${esc(nm.src)}).</p>` : "";
   s.innerHTML = `${vert}${hosts ? "<label>Intégré</label>" + hosts : r.vertical ? `<p class="hint">Glisse-le dans une pièce ou sur un lien pour l'y intégrer à cet étage.</p>` : ""}<label>Nom</label><input data-k="name" value="${esc(r.name)}">${circ}
-    ${r.circulation ? "" : r.vertical ? `<label>Superficie par étage (m²)</label><input data-k="area" type="number" min="0.5" step="0.5" value="${esc(r.area)}">` : `<div class="row"><div><label>Superficie (m²)</label><input data-k="area" type="number" min="0.5" step="0.5" value="${esc(r.area)}"></div>
+    ${r.circulation ? "" : r.vertical ? `<label>Cage</label><p class="hint">${(() => { const x = shaftDims(r); return `${fmt(x.w)} × ${fmt(x.d)} m, ${fmt(x.w * x.d)} m² par étage : ${esc(x.k.name.toLowerCase())}${shaftCars(r) > 1 ? ", " + shaftCars(r) + " cabines" : ""} (${esc(x.k.src)}). Dimensions dans Projet.`; })()}</p>${r.vertical === "elevator" ? `<label>Cabines</label><input data-k="cars" type="number" min="1" step="1" value="${esc(shaftCars(r))}">` : ""}` : `<div class="row"><div><label>Superficie (m²)</label><input data-k="area" type="number" min="0.5" step="0.5" value="${esc(r.area)}"></div>
     <div><label>Nombre</label><input data-k="count" type="number" min="1" step="1" value="${esc(r.count || 1)}"></div></div>`}
     ${r.vertical || r.circulation ? "" : `<div class="row"><div><label>Min (m²)</label><input data-k="areaMin" type="number" step="0.5" value="${esc(r.areaMin ?? "")}"></div>
     <div><label>Max (m²)</label><input data-k="areaMax" type="number" step="0.5" value="${esc(r.areaMax ?? "")}"></div>
@@ -4763,7 +4805,7 @@ function planGross(rooms, F) { const f = F ? planFactor(F) : 1; return rooms.fil
 // The minimums are a rule, not a note: a room is drawn with at least the minimum area of its kind, and
 // a room still drawn too narrow or too small is grown (planBoost) and the plan made again.
 let planBoost = new Map(), planRound = 0;
-function planArea(r) { const n = roomNorm(r); return Math.max(r.area, (n && n.minArea) || 0) * (planBoost.get(r.id) || 1); }
+function planArea(r) { if (r.vertical) return shaftArea(r); const n = roomNorm(r); return Math.max(r.area, (n && n.minArea) || 0) * (planBoost.get(r.id) || 1); }
 
 // ---------- plan: geometry ----------
 const rectPoly = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
@@ -4971,20 +5013,21 @@ function planExitDistance(W, D, corridor) { const h = Math.hypot(W, D) / 2; retu
 // Stairs and elevators side by side: their slots, a core of depth cd. Given a span, two stairs go to
 // its two ends and the rest to its middle, the gaps between them circulation (gaps).
 function planCoreSlots(verticals, span) {
-  const cd = Math.max(2.4, ...verticals.map((r) => Math.sqrt(r.area)));
+  const lie = coreLie(verticals), cW = (r) => coreW(r, lie);
+  const cd = Math.max(...verticals.map((r) => coreD(r, lie)));
   const list = verticals.map((r) => ({ r, u: planUT(r.layout).u })).sort((a, b) => a.u - b.u);
-  const nat = list.reduce((a, v) => a + v.r.area / cd, 0), stairs = list.filter((v) => v.r.vertical === "stair");
+  const nat = list.reduce((a, v) => a + cW(v.r), 0), stairs = list.filter((v) => v.r.vertical === "stair");
   let slots, cw;
   if (span && span > nat + 0.6 && stairs.length >= 2) {
     const A = stairs[0], B = stairs[stairs.length - 1], mid = list.filter((v) => v !== A && v !== B);
-    const wA = A.r.area / cd, wB = B.r.area / cd, wm = mid.reduce((a, v) => a + v.r.area / cd, 0);
+    const wA = cW(A.r), wB = cW(B.r), wm = mid.reduce((a, v) => a + cW(v.r), 0);
     slots = [{ r: A.r, x0: 0, x1: wA }];
     let x = Math.max(wA, Math.min((span - wm) / 2, span - wB - wm));
-    for (const v of mid) { const w = v.r.area / cd; slots.push({ r: v.r, x0: x, x1: x + w }); x += w; }
+    for (const v of mid) { const w = cW(v.r); slots.push({ r: v.r, x0: x, x1: x + w }); x += w; }
     slots.push({ r: B.r, x0: span - wB, x1: span }); cw = span;
   } else {
     let x = 0;
-    slots = list.map((v) => { const w = v.r.area / cd, s = { r: v.r, x0: x, x1: x + w }; x += w; return s; });
+    slots = list.map((v) => { const w = cW(v.r), s = { r: v.r, x0: x, x1: x + w }; x += w; return s; });
     cw = x;
   }
   const gaps = []; let x = 0;
@@ -4995,7 +5038,7 @@ function planCoreSlots(verticals, span) {
 function planCoreCells(F, core, ox, oy) {
   const cells = core.slots.map((s) => {
     const here = F.rooms.includes(s.r);
-    return { room: here ? s.r : null, key: here ? s.r.id + "#0" : "shaft-" + s.r.id, name: here ? s.r.name : "Vide", area: s.r.area, shaft: !here, poly: rectPoly(ox + s.x0, oy, s.x1 - s.x0, core.cd) };
+    return { room: here ? s.r : null, key: here ? s.r.id + "#0" : "shaft-" + s.r.id, name: here ? s.r.name : "Vide", area: shaftArea(s.r), shaft: !here, poly: rectPoly(ox + s.x0, oy, s.x1 - s.x0, core.cd) };
   });
   (core.gaps || []).forEach(([a, b], i) => cells.push({ room: null, key: "gap-" + i, name: "Circulation", area: (b - a) * core.cd, poly: rectPoly(ox + a, oy, b - a, core.cd) }));
   return cells;
@@ -5003,7 +5046,7 @@ function planCoreCells(F, core, ox, oy) {
 // The exit stairs of a bar: one at each end, across the line of its corridor (frame.exits).
 function planExitCells(F, exits) {
   return (exits || []).map((e) => { const here = F.rooms.includes(e.r);
-    return { room: here ? e.r : null, key: here ? e.r.id + "#0" : "shaft-" + e.r.id, name: here ? e.r.name : "Vide", area: e.r.area, shaft: !here, poly: rectPoly(e.x, e.y, e.w, e.h) }; });
+    return { room: here ? e.r : null, key: here ? e.r.id + "#0" : "shaft-" + e.r.id, name: here ? e.r.name : "Vide", area: shaftArea(e.r), shaft: !here, poly: rectPoly(e.x, e.y, e.w, e.h) }; });
 }
 // A space no room of the band can reach its corridor from (in front of a stair or the core), or that
 // no room was given, joins the rooms beside it, cut where they meet it, as parts of them: never a
@@ -5071,7 +5114,7 @@ function planLandings(cells, voids, blocks, cw) {
 // ---------- plan: the bar ----------
 function planBarFrame(floors, verticals) {
   const above = floors.filter((F) => (F.lv.elevation || 0) >= 0);
-  const coreArea = verticals.reduce((a, r) => a + r.area, 0);
+  const coreArea = verticals.reduce((a, r) => a + shaftArea(r), 0);
   const G = Math.max(1, ...(above.length ? above : floors).map((F) => F.gross + coreArea));
   const c = siteCalc();
   let W;
@@ -5126,7 +5169,7 @@ function planBarFrame(floors, verticals) {
   if (exits) {
     // Across the line of the corridor, behind the core (or mid-depth without one), at x = 0 and x = W.
     yc = core ? core.y1 + cwc / 2 : spineD ? spineD / 2 : Math.max(D0 / 2, 3);
-    exits = exits.map((r, i) => { const w = Math.max(2.4, Math.sqrt(r.area) * 0.8), h = r.area / w;
+    exits = exits.map((r, i) => { const x = shaftDims(r), w = Math.min(x.w, x.d), h = Math.max(x.w, x.d);
       return { r, w, h, x: i ? W - w : 0, y: Math.max(0, yc - h / 2) }; });
     if (core) { const lo = exits[0].w + 0.5, hi = W - exits[1].w - 0.5 - core.cw, x = Math.min(Math.max(core.x0, lo), Math.max(lo, hi)); core.x0 = x; core.x1 = x + core.cw; }
   }
@@ -5555,7 +5598,7 @@ function planRing(F, frame, rnd, jitter) {
 function planFluid(F, frame, rnd, jitter) {
   const c = planShapeC / 100, f = planFactor(F);
   const items = planItems(F, rnd, jitter * 0.5);
-  F.rooms.filter((r) => r.vertical).forEach((r) => items.push({ room: r, key: r.id + "#0", name: r.name, area: r.area, zone: r.zone, vertical: true, mu: frame.vpos.get(r.id).mu, mt: frame.vpos.get(r.id).mt }));
+  F.rooms.filter((r) => r.vertical).forEach((r) => items.push({ room: r, key: r.id + "#0", name: r.name, area: shaftArea(r), zone: r.zone, vertical: true, mu: frame.vpos.get(r.id).mu, mt: frame.vpos.get(r.id).mt }));
   const net = items.reduce((a, it) => a + it.area, 0), gross = net * f;
   const circ = gross - net;
   if (circ > 1 && !planNoCirc(F)) items.push({ room: null, key: "circulation", name: "Circulation", area: circ, mu: 0.5, mt: 0.45 });
@@ -5876,9 +5919,12 @@ function planAllForm() {
   for (let round = 0; round < 10; round++) {
     planRound = round;
     const B = planAttempt(); if (!B) { planRound = 0; return null; }
+    // The best round: fewest minimums missed (a hard rule), then fewest problems (a room without
+    // access...), then least grown; the rounds go on while either is left.
     const viol = B.plans.flatMap((P) => P.viol), grown = [...planBoost.values()].reduce((a, x) => a + x - 1, 0);
-    if (!best || viol.length < best.viol.length || (viol.length === best.viol.length && grown < best.grown)) best = { B, viol, grown, boost: new Map(planBoost) };
-    if (!viol.length) break;
+    const bad = B.plans.reduce((a, P) => a + (P.issues || []).length, 0);
+    if (!best || viol.length < best.viol.length || (viol.length === best.viol.length && (bad < best.bad || (bad === best.bad && grown < best.grown)))) best = { B, viol, bad, grown, boost: new Map(planBoost) };
+    if (!viol.length && !bad) break;
     // Grown a step at a time, 1.6 times its area at most: past that the room cannot be helped this way.
     let more = false;
     for (const v of viol) { const g = planBoost.get(v.room.id) || 1, n = Math.min(1.6, g * Math.min(v.grow, 1.25)); if (n > g + 0.001) { planBoost.set(v.room.id, n); more = true; } }
@@ -5951,6 +5997,18 @@ function planWarp(plans, c) {
   const k = Math.sqrt(before / (area(plans.flatMap((Pl) => Pl.cells)) || before)), cx = (x0 + x1) / 2, cy = y0;
   for (const Pl of plans) Pl.cells = Pl.cells.map((cl) => ({ ...cl, poly: cl.poly.map(([x, y]) => [cx + (x - cx) * k, cy + (y - cy) * k]) }));
 }
+// The flaws of a floor: its rooms with no door (none of the links the doors are made from met on the
+// plan) and its rooms too narrow.
+function planUnreached(cells) {
+  const reached = new Set(planDoors(cells).flatMap((d) => [d.a, d.b]));
+  const ids = new Set(cells.filter((cl) => cl.room && reached.has(cl.key)).map((cl) => cl.room.id));
+  const lost = cells.filter((cl) => cl.room && !cl.shaft && !cl.ext && !cl.room.exterior && (cl.room.vertical ? !reached.has(cl.key) : !ids.has(cl.room.id))).length;
+  // A room under its minimum width (measured on its largest part) counts too: the minimums stay hard.
+  const largest = new Map();
+  for (const cl of cells) if (cl.room && !cl.ext && !cl.shaft && !cl.room.vertical && !cl.room.circulation) { const a = Math.abs(polyArea(cl.poly)), o = largest.get(cl.room.id); if (!o || a > o.a) largest.set(cl.room.id, { cl, a }); }
+  const narrow = [...largest.values()].filter(({ cl }) => { const m = roomMinWidth(cl.room); return m && polyMinWidth(cl.poly) < m - 0.05; }).length;
+  return lost + 2 * narrow;
+}
 function planAttempt() {
   const floors = planLevels().map((lv) => { const all = planRoomsOn(lv), rooms = all.filter((r) => !r.circulation), F = { lv, rooms, circ: all.filter((r) => r.circulation) }; F.gross = planGross(rooms, F); return F; }).filter((F) => F.rooms.length);
   if (!floors.length) return null;
@@ -5962,9 +6020,9 @@ function planAttempt() {
   if (form !== "bar" && verticals.length) {
     let span = 0;
     if (planNeedsExits(verticals)) {
-      const cd = Math.max(2.4, ...verticals.map((r) => Math.sqrt(r.area))), st = verticals.filter((r) => r.vertical === "stair");
-      const nat = verticals.reduce((a, r) => a + r.area / cd, 0);
-      span = Math.max(nat + 3, 9 + st.slice(0, 2).reduce((a, r) => a + r.area / cd, 0));
+      const st = verticals.filter((r) => r.vertical === "stair");
+      const lie = coreLie(verticals), nat = verticals.reduce((a, r) => a + coreW(r, lie), 0);
+      span = Math.max(nat + 3, 9 + st.slice(0, 2).reduce((a, r) => a + coreW(r, lie), 0));
     }
     frame.core = planCoreSlots(verticals, span); frame.exits = null;
   }
@@ -5999,8 +6057,10 @@ function planAttempt() {
     const sc = plans.map((P) => planScore(P.cells)), total = sc.reduce((a, s) => a + s.score, 0);
     // Another variant is another plan: a cut already shown in this shape is kept only if no new one is found.
     // Counted floor by floor: the cut that changes the most floors, then the one that keeps the most links.
+    // Then the cut that leaves no room, stair or elevator without a door, then the best score.
     const sig = planSig(plans), shown = planVariant > 0 || planTweak ? sig.filter((g) => seen.has(g)).length : 0;
-    if (!best || shown < best.shown || (shown === best.shown && !planTweak && total > best.total)) best = { plans, sc, total, t, sig, shown };
+    const lost = plans.reduce((a, P) => a + planUnreached(P.cells), 0);
+    if (!best || shown < best.shown || (shown === best.shown && !planTweak && (lost < best.lost || (lost === best.lost && total > best.total)))) best = { plans, sc, total, t, sig, shown, lost };
     if (planTweak && !shown) break;
   }
   if (!planTweak) planBestT.set(bestKey, best.t);
