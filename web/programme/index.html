@@ -1,0 +1,813 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AggioAssistant - Programme</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --ink: #1d232b; --muted: #6b7480; --line: #d9dde3;
+  --accent: #e8772e; --accent-ink: #ffffff; --sel: #e8772e; --danger: #c92a2a; --canvas: #fbfbfc;
+  --grid: #eef0f3;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15181c; --panel: #1d2127; --ink: #e6e9ee; --muted: #9aa3ae; --line: #2f353d;
+    --canvas: #181b20; --grid: #20252b;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+  font: 13px/1.4 "Segoe UI", system-ui, -apple-system, sans-serif; }
+button, select, input, textarea { font: inherit; color: inherit; }
+button { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+button:hover { border-color: var(--muted); }
+button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+button.danger { color: var(--danger); }
+input, select, textarea { background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; width: 100%; }
+label { display: block; color: var(--muted); font-size: 12px; margin: 8px 0 2px; }
+#app { display: grid; grid-template-rows: auto 1fr; height: 100%; }
+header { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+header h1 { font-size: 14px; margin: 0 12px 0 0; font-weight: 600; }
+header .sep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
+.tabs { display: flex; gap: 2px; }
+.tabs button { border-radius: 6px 6px 0 0; border-bottom: none; }
+main { display: grid; grid-template-columns: 1fr 300px; min-height: 0; }
+#views { position: relative; min-height: 0; overflow: hidden; }
+.view { position: absolute; inset: 0; overflow: auto; display: none; }
+.view.active { display: block; }
+#diagram { background: var(--canvas); overflow: hidden; }
+#svg { width: 100%; height: 100%; display: block; touch-action: none; user-select: none; }
+#svg .room { cursor: grab; }
+#svg .room text { pointer-events: none; }
+#svg .link { cursor: pointer; }
+#svg .hit { stroke: transparent; stroke-width: 14; fill: none; }
+aside { background: var(--panel); border-left: 1px solid var(--line); overflow: auto; padding: 12px; }
+aside h2 { font-size: 13px; margin: 0 0 6px; }
+aside .hint { color: var(--muted); font-size: 12px; }
+.row { display: flex; gap: 6px; }
+.row > * { flex: 1; }
+.req { display: grid; grid-template-columns: 1fr 90px 22px; gap: 4px; margin-bottom: 4px; }
+.req button { padding: 0; }
+#legend { position: absolute; left: 10px; bottom: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 12px; }
+#legend .z { display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; }
+#legend .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+#legend svg { vertical-align: middle; }
+#status { position: absolute; right: 10px; top: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; color: var(--muted); }
+table { border-collapse: collapse; }
+.pad { padding: 16px 20px; }
+#matrix td, #matrix th { border: 1px solid var(--line); width: 30px; height: 30px; text-align: center; padding: 0; }
+#matrix th.r { text-align: right; padding: 0 8px; white-space: nowrap; width: auto; font-weight: normal; }
+#matrix th.c { height: 140px; vertical-align: bottom; font-weight: normal; }
+#matrix th.c div { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; padding: 4px 0; }
+#matrix td.cell { cursor: pointer; font-size: 15px; }
+#matrix td.cell:hover { outline: 2px solid var(--accent); }
+#matrix td.na { background: var(--grid); }
+.areas td, .areas th { border-bottom: 1px solid var(--line); padding: 4px 10px; text-align: left; }
+.areas td.n, .areas th.n { text-align: right; }
+.areas tr.zone td { font-weight: 600; padding-top: 12px; }
+.areas tr.total td { font-weight: 600; border-top: 2px solid var(--ink); }
+.sheet { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin: 0 0 14px; max-width: 760px; break-inside: avoid; }
+.sheet h3 { margin: 0 0 4px; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+.sheet .meta { color: var(--muted); margin-bottom: 8px; }
+.sheet ul { margin: 4px 0 8px 18px; padding: 0; }
+.chip { display: inline-block; border-radius: 10px; padding: 0 8px; font-size: 11px; color: #fff; }
+.problems li { margin-bottom: 4px; }
+.problems .bad { color: var(--danger); }
+dialog { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; width: min(760px, 92vw); }
+dialog textarea { height: 50vh; font-family: Consolas, monospace; font-size: 12px; }
+@media print {
+  header, aside, #legend, #status, .noprint { display: none !important; }
+  main { display: block; }
+  .view { position: static; display: none !important; overflow: visible; }
+  .view.active { display: block !important; }
+  .sheet { border-color: #999; }
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>AggioAssistant · Programme</h1>
+    <button id="bNew" title="Nouveau programme vide">Nouveau</button>
+    <button id="bExample" title="Charger la maison exemple">Exemple</button>
+    <button id="bImport" title="Ouvrir un fichier JSON">Ouvrir…</button>
+    <button id="bExport" title="Enregistrer le fichier JSON">Enregistrer</button>
+    <button id="bJson" title="Voir et modifier le JSON">JSON</button>
+    <input id="file" type="file" accept=".json,application/json" hidden>
+    <span class="sep"></span>
+    <button id="bAdd" title="Ajouter une pièce (ou double-clic sur le fond)">+ Pièce</button>
+    <button id="bLink" title="Mode lien : cliquer deux pièces (L)">Lier</button>
+    <select id="relation" title="Relation des nouveaux liens" style="width:auto">
+      <option value="required">Obligatoire</option>
+      <option value="wanted" selected>Souhaitable</option>
+      <option value="indirect">Indirect / visuel</option>
+      <option value="avoid">À éviter</option>
+    </select>
+    <button id="bArrange" title="Disposer les bulles selon les liens et l'intimité">Disposer</button>
+    <button id="bFit" title="Tout voir">Cadrer</button>
+    <span class="sep"></span>
+    <div class="tabs">
+      <button data-view="diagram" class="on">Diagramme</button>
+      <button data-view="matrixView">Matrice</button>
+      <button data-view="areasView">Superficies</button>
+      <button data-view="sheetsView">Fiches-locaux</button>
+    </div>
+  </header>
+  <main>
+    <div id="views">
+      <div id="diagram" class="view active">
+        <svg id="svg"><defs>
+          <pattern id="gridp" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="var(--grid)"/></pattern>
+        </defs><g id="world"><rect x="-5000" y="-5000" width="10000" height="10000" fill="url(#gridp)" id="bg"/><g id="links"></g><g id="rooms"></g><g id="compass"></g></g></svg>
+        <div id="legend"></div>
+        <div id="status"></div>
+      </div>
+      <div id="matrixView" class="view"><div class="pad">
+        <p class="hint noprint">Cliquer une case pour changer la relation : rien → ● obligatoire → ○ souhaitable → ┄ indirect → ✕ à éviter.</p>
+        <table id="matrix"></table></div></div>
+      <div id="areasView" class="view"><div class="pad"><table class="areas" id="areas"></table></div></div>
+      <div id="sheetsView" class="view"><div class="pad">
+        <p class="noprint"><button id="bPrint">Imprimer les fiches</button></p>
+        <div id="sheets"></div></div></div>
+    </div>
+    <aside id="side"></aside>
+  </main>
+</div>
+<dialog id="jsonDlg">
+  <h2 style="margin-top:0;font-size:14px">Programme (JSON)</h2>
+  <textarea id="jsonText" spellcheck="false"></textarea>
+  <p id="jsonErr" style="color:var(--danger)"></p>
+  <div class="row" style="justify-content:flex-end">
+    <button id="jCopy" style="flex:0">Copier</button>
+    <button id="jCancel" style="flex:0">Fermer</button>
+    <button id="jApply" class="primary" style="flex:0">Appliquer</button>
+  </div>
+</dialog>
+<script>
+"use strict";
+// Prototype de l'editeur de programme (diagramme de bulles) d'AggioAssistant.
+// Un seul fichier, sans dependance : il s'ouvre dans un navigateur et, plus tard, dans la palette (WebView2).
+// Format : programme.schema.json ("aggioassistant.programme/1").
+
+const FORMAT = "aggioassistant.programme/1";
+const PX_PER_M = 14;           // echelle des bulles : rayon = sqrt(aire/pi) metres
+const STORE = "aggioassistant.programme";
+
+const DEFAULT_ZONES = [
+  { id: "public", name: "Accueil", color: "#2BB3A3", privacy: "public" },
+  { id: "day", name: "Jour", color: "#F2A541", privacy: "semi-private" },
+  { id: "night", name: "Nuit", color: "#4C6EF5", privacy: "private" },
+  { id: "service", name: "Services", color: "#868E96", privacy: "semi-private" },
+  { id: "private", name: "Privé", color: "#9C36B5", privacy: "private" }
+];
+const RELATIONS = {
+  required: { name: "Obligatoire", mark: "●", rest: 12, k: 0.06 },
+  wanted:   { name: "Souhaitable", mark: "○", rest: 45, k: 0.03 },
+  indirect: { name: "Indirect / visuel", mark: "┄", rest: 110, k: 0.01 },
+  avoid:    { name: "À éviter", mark: "✕", rest: 260, k: 0.05 }
+};
+const REL_CYCLE = [null, "required", "wanted", "indirect", "avoid"];
+const KINDS = { any: "Indifférent", door: "Porte", opening: "Ouverture", visual: "Visuel", acoustic: "Acoustique" };
+const CATS = { light: "Éclairage", ventilation: "Ventilation", plumbing: "Plomberie", electrical: "Électricité",
+  finish: "Finis", furniture: "Mobilier", acoustic: "Acoustique", access: "Accès", other: "Autre" };
+const PRIOS = { required: "Exigé", wanted: "Souhaité", optional: "Option" };
+const DIRS = { north: "Nord", east: "Est", south: "Sud", west: "Ouest" };
+
+const EXAMPLE = {
+  "format": "aggioassistant.programme/1",
+  "project": { "name": "Maison exemple", "buildingType": "maison unifamiliale", "northAngle": 0, "streetSide": "south", "views": ["north"], "grossFactor": 1.15 },
+  "zones": [
+    { "id": "day", "name": "Jour", "color": "#F2A541", "privacy": "semi-private" },
+    { "id": "night", "name": "Nuit", "color": "#4C6EF5", "privacy": "private" },
+    { "id": "service", "name": "Services", "color": "#868E96", "privacy": "semi-private" },
+    { "id": "public", "name": "Accueil", "color": "#2BB3A3", "privacy": "public" }
+  ],
+  "levels": [ { "id": "rdc", "name": "Rez-de-chaussée", "elevation": 0 } ],
+  "rooms": [
+    { "id": "entree", "name": "Entrée", "area": 6, "zone": "public", "level": "rdc", "isEntrance": true,
+      "requirements": [ { "category": "furniture", "text": "Garde-robe", "priority": "required" } ] },
+    { "id": "sejour", "name": "Séjour", "area": 24, "zone": "day", "level": "rdc", "orientation": ["north"],
+      "requirements": [ { "category": "light", "text": "Grande fenestration vers la vue", "priority": "required" } ] },
+    { "id": "cuisine", "name": "Cuisine", "area": 14, "zone": "day", "level": "rdc",
+      "requirements": [ { "category": "furniture", "text": "Îlot", "priority": "wanted" } ] },
+    { "id": "salle-manger", "name": "Salle à manger", "area": 12, "zone": "day", "level": "rdc" },
+    { "id": "chambre-1", "name": "Chambre principale", "area": 14, "zone": "night", "level": "rdc" },
+    { "id": "chambre-2", "name": "Chambre", "area": 10, "zone": "night", "level": "rdc", "count": 2 },
+    { "id": "sdb", "name": "Salle de bain", "area": 7, "zone": "night", "level": "rdc",
+      "requirements": [ { "category": "plumbing", "text": "Douche et bain séparés", "priority": "wanted" } ] },
+    { "id": "buanderie", "name": "Buanderie", "area": 5, "zone": "service", "level": "rdc" },
+    { "id": "garage", "name": "Garage", "area": 22, "zone": "service", "level": "rdc", "exterior": true }
+  ],
+  "links": [
+    { "a": "entree", "b": "sejour", "relation": "required", "kind": "opening" },
+    { "a": "sejour", "b": "salle-manger", "relation": "required", "kind": "opening" },
+    { "a": "salle-manger", "b": "cuisine", "relation": "required" },
+    { "a": "cuisine", "b": "garage", "relation": "wanted", "kind": "door", "note": "Épicerie" },
+    { "a": "entree", "b": "garage", "relation": "wanted" },
+    { "a": "chambre-1", "b": "sdb", "relation": "wanted" },
+    { "a": "chambre-2", "b": "sdb", "relation": "required" },
+    { "a": "buanderie", "b": "sdb", "relation": "wanted", "note": "Plomberie groupée" },
+    { "a": "sejour", "b": "chambre-1", "relation": "avoid", "kind": "acoustic" },
+    { "a": "cuisine", "b": "sejour", "relation": "indirect", "kind": "visual" }
+  ]
+};
+
+// ---------- etat ----------
+let doc = null;
+let sel = null;                  // { type: "room", id } | { type: "link", i } | null
+let linkMode = false, linkFrom = null;
+let view = { x: 0, y: 0, k: 1 };
+let current = "diagram";
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const num = (v, d = 0) => { const n = parseFloat(String(v).replace(",", ".")); return isFinite(n) ? n : d; };
+const fmt = (n) => (Math.round(n * 10) / 10).toLocaleString("fr-CA");
+
+function zones() { return doc.zones && doc.zones.length ? doc.zones : DEFAULT_ZONES; }
+function zoneOf(r) { return zones().find((z) => z.id === r.zone); }
+function colorOf(r) { const z = zoneOf(r); return z && z.color ? z.color : "#adb5bd"; }
+function roomById(id) { return doc.rooms.find((r) => r.id === id); }
+function radius(r) { return Math.max(16, Math.sqrt((r.area * (r.count || 1)) / Math.PI) * PX_PER_M); }
+
+function slug(s) {
+  let b = String(s || "piece").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  if (!/^[a-z]/.test(b)) b = "p-" + b;
+  return b || "piece";
+}
+function uniqueId(base, except) {
+  let id = slug(base), n = 2;
+  while (doc.rooms.some((r) => r.id === id && r !== except)) id = slug(base) + "-" + n++;
+  return id;
+}
+
+// ---------- chargement, verification, enregistrement ----------
+function normalize(d) {
+  if (!d || typeof d !== "object") throw new Error("Le fichier n'est pas un objet JSON.");
+  if (d.format && d.format !== FORMAT) throw new Error("Format inconnu : " + d.format);
+  const out = clone(d);
+  out.format = FORMAT;
+  out.project = out.project || {};
+  out.rooms = Array.isArray(out.rooms) ? out.rooms : [];
+  out.links = Array.isArray(out.links) ? out.links : [];
+  for (const r of out.rooms) {
+    if (!r.id || !r.name) throw new Error("Chaque pièce a un id et un nom.");
+    r.area = num(r.area, 1);
+  }
+  return out;
+}
+function problems() {
+  const out = [], ids = new Set(), seen = new Map();
+  for (const r of doc.rooms) {
+    if (ids.has(r.id)) out.push({ bad: true, text: `Deux pièces ont l'id « ${r.id} ».` });
+    ids.add(r.id);
+    if (!(r.area > 0)) out.push({ bad: true, text: `${r.name} : superficie manquante.` });
+    if (r.zone && !zoneOf(r)) out.push({ bad: true, text: `${r.name} : zone « ${r.zone} » inconnue.` });
+    if (!r.zone) out.push({ text: `${r.name} : aucune zone.` });
+  }
+  doc.links.forEach((l) => {
+    const A = roomById(l.a), B = roomById(l.b);
+    if (!A || !B) { out.push({ bad: true, text: `Lien vers une pièce absente (${l.a} – ${l.b}).` }); return; }
+    if (l.a === l.b) out.push({ bad: true, text: `${A.name} est liée à elle-même.` });
+    const key = [l.a, l.b].sort().join("|");
+    if (seen.has(key)) out.push({ bad: true, text: `${A.name} et ${B.name} ont deux liens.` });
+    seen.set(key, l.relation);
+    if (!RELATIONS[l.relation]) out.push({ bad: true, text: `${A.name} – ${B.name} : relation « ${l.relation} » inconnue.` });
+  });
+  if (doc.rooms.length && !doc.rooms.some((r) => r.isEntrance)) out.push({ text: "Aucune pièce n'est marquée comme entrée." });
+  return out;
+}
+function save() {
+  try { localStorage.setItem(STORE, JSON.stringify(doc)); } catch (e) { /* stockage refuse : rien */ }
+  // Dans la palette (WebView2), le plug-in recoit le programme a chaque changement.
+  if (window.chrome && window.chrome.webview) window.chrome.webview.postMessage({ type: "programme", programme: doc });
+}
+function load(d, fit = true) {
+  doc = normalize(d);
+  sel = null; linkFrom = null;
+  if (doc.rooms.some((r) => !r.layout)) arrange(doc.rooms.some((r) => r.layout));
+  render();
+  if (fit) fitView();
+  save();
+}
+function exportDoc() {
+  const out = clone(doc);
+  for (const r of out.rooms) if (r.layout) r.layout = { x: Math.round(r.layout.x), y: Math.round(r.layout.y) };
+  return out;
+}
+
+// ---------- disposition automatique ----------
+// Forces simples : repulsion des bulles, ressorts des liens (longueur selon la relation),
+// et gradient d'intimite : public vers la rue, prive a l'oppose.
+function streetVector() {
+  const side = doc.project.streetSide || "south";
+  const base = { north: -90, east: 0, south: 90, west: 180 }[side];
+  const a = ((base + (doc.project.northAngle || 0)) * Math.PI) / 180;
+  return { x: Math.cos(a), y: Math.sin(a) };
+}
+function arrange(onlyMissing) {
+  const rooms = doc.rooms;
+  if (!rooms.length) return;
+  // Plusieurs departs au hasard, on garde la disposition au plus petit score (croisements, liens traversant une bulle).
+  let best = null;
+  const tries = onlyMissing ? 1 : 12;
+  for (let t = 0; t < tries; t++) {
+    const pos = simulate(onlyMissing, t);
+    const sc = score(pos);
+    if (!best || sc < best.sc) best = { pos, sc };
+  }
+  rooms.forEach((r, i) => (r.layout = best.pos[i]));
+}
+function simulate(onlyMissing, seed) {
+  const rooms = doc.rooms;
+  const fixed = new Set(onlyMissing ? rooms.filter((r) => r.layout).map((r) => r.id) : []);
+  const sv = streetVector();
+  const privacyShift = { public: 140, "semi-private": 0, private: -140 };
+  const spread = 120 + Math.sqrt(rooms.length) * 40;
+  const P = rooms.map((r, i) => {
+    let x, y;
+    if (fixed.has(r.id)) { x = r.layout.x; y = r.layout.y; }
+    else { const a = (i / rooms.length) * Math.PI * 2 + seed * 1.7; const rr = spread * (0.5 + Math.random() * 0.5); x = Math.cos(a) * rr; y = Math.sin(a) * rr; }
+    return { r, x, y, rad: radius(r), vx: 0, vy: 0 };
+  });
+  const byId = new Map(P.map((p) => [p.r.id, p]));
+  for (let it = 0; it < 600; it++) {
+    const cool = 1 - it / 600;
+    for (const p of P) { p.vx = 0; p.vy = 0; }
+    for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) {
+      const a = P[i], b = P[j];
+      let dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 0.01;
+      const min = a.rad + b.rad + 18;
+      const f = d < min ? (min - d) * 0.5 : 2500 / (d * d);
+      dx /= d; dy /= d; a.vx -= dx * f; a.vy -= dy * f; b.vx += dx * f; b.vy += dy * f;
+    }
+    for (const l of doc.links) {
+      const a = byId.get(l.a), b = byId.get(l.b), rel = RELATIONS[l.relation];
+      if (!a || !b || !rel || a === b) continue;
+      let dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 0.01;
+      const rest = a.rad + b.rad + rel.rest;
+      if (l.relation === "avoid" && d > rest) continue;
+      const f = (d - rest) * rel.k; dx /= d; dy /= d;
+      a.vx += dx * f; a.vy += dy * f; b.vx -= dx * f; b.vy -= dy * f;
+    }
+    for (const p of P) {
+      const z = zoneOf(p.r), shift = (privacyShift[z && z.privacy] ?? 0) + (p.r.isEntrance ? 120 : 0);
+      const along = p.x * sv.x + p.y * sv.y;
+      const f = (shift - along) * 0.006;
+      p.vx += sv.x * f - p.x * 0.004; p.vy += sv.y * f - p.y * 0.004;
+      if (fixed.has(p.r.id)) continue;
+      const m = Math.hypot(p.vx, p.vy), cap = 30 * cool + 0.5;
+      if (m > cap) { p.vx *= cap / m; p.vy *= cap / m; }
+      p.x += p.vx; p.y += p.vy;
+    }
+  }
+  return P.map((p) => ({ x: p.x, y: p.y }));
+}
+function score(pos) {
+  const idx = new Map(doc.rooms.map((r, i) => [r.id, i]));
+  const segs = doc.links.filter((l) => l.relation !== "avoid" && idx.has(l.a) && idx.has(l.b) && l.a !== l.b)
+    .map((l) => ({ i: idx.get(l.a), j: idx.get(l.b), w: l.relation === "required" ? 3 : 1 }));
+  const cross = (p1, p2, p3, p4) => {
+    const o = (a, b, c) => Math.sign((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+    return o(p1, p2, p3) * o(p1, p2, p4) < 0 && o(p3, p4, p1) * o(p3, p4, p2) < 0;
+  };
+  let s = 0;
+  for (let a = 0; a < segs.length; a++) for (let b = a + 1; b < segs.length; b++) {
+    const A = segs[a], B = segs[b];
+    if (A.i === B.i || A.i === B.j || A.j === B.i || A.j === B.j) continue;
+    if (cross(pos[A.i], pos[A.j], pos[B.i], pos[B.j])) s += 100 * A.w * B.w;
+  }
+  for (const g of segs) {
+    const p = pos[g.i], q = pos[g.j], dx = q.x - p.x, dy = q.y - p.y, L2 = dx * dx + dy * dy || 1;
+    doc.rooms.forEach((r, k) => {
+      if (k === g.i || k === g.j) return;
+      const t = Math.max(0, Math.min(1, ((pos[k].x - p.x) * dx + (pos[k].y - p.y) * dy) / L2));
+      const d = Math.hypot(p.x + dx * t - pos[k].x, p.y + dy * t - pos[k].y);
+      if (d < radius(r)) s += 80 * g.w;
+    });
+    s += Math.hypot(dx, dy) * 0.05 * g.w;
+  }
+  return s;
+}
+
+// ---------- dessin du diagramme ----------
+const NS = "http://www.w3.org/2000/svg";
+function el(tag, attrs, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function applyView() { $("world").setAttribute("transform", `translate(${view.x},${view.y}) scale(${view.k})`); }
+function fitView() {
+  if (current !== "diagram") return;
+  const svg = $("svg"), W = svg.clientWidth || 800, H = svg.clientHeight || 600;
+  if (!doc.rooms.length) { view = { x: W / 2, y: H / 2, k: 1 }; applyView(); return; }
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const r of doc.rooms) {
+    const R = radius(r); x0 = Math.min(x0, r.layout.x - R); y0 = Math.min(y0, r.layout.y - R);
+    x1 = Math.max(x1, r.layout.x + R); y1 = Math.max(y1, r.layout.y + R);
+  }
+  x1 += 90; y0 -= 50; y1 += 50;   // la boussole et la rue
+  const k = Math.min(2, Math.min((W - 60) / (x1 - x0 || 1), (H - 110) / (y1 - y0 || 1)));
+  view = { k, x: W / 2 - ((x0 + x1) / 2) * k, y: H / 2 - ((y0 + y1) / 2) * k - 20 };
+  applyView();
+}
+function edgePoints(A, B) {
+  const ax = A.layout.x, ay = A.layout.y, bx = B.layout.x, by = B.layout.y;
+  const d = Math.hypot(bx - ax, by - ay) || 1, ux = (bx - ax) / d, uy = (by - ay) / d;
+  const ra = radius(A), rb = radius(B);
+  return { x1: ax + ux * ra, y1: ay + uy * ra, x2: bx - ux * rb, y2: by - uy * rb, ux, uy, d: d - ra - rb };
+}
+function drawLink(g, l, i) {
+  const A = roomById(l.a), B = roomById(l.b);
+  if (!A || !B || A === B) return;
+  const p = edgePoints(A, B), selected = sel && sel.type === "link" && sel.i === i;
+  const stroke = selected ? "var(--sel)" : l.relation === "avoid" ? "#c92a2a" : "var(--ink)";
+  const grp = el("g", { class: "link", "data-i": i }, g);
+  const nx = -p.uy, ny = p.ux;
+  if (l.relation === "required") {
+    for (const s of [-3, 3]) el("line", { x1: p.x1 + nx * s, y1: p.y1 + ny * s, x2: p.x2 + nx * s, y2: p.y2 + ny * s, stroke, "stroke-width": 2.2 }, grp);
+  } else if (l.relation === "avoid") {
+    const n = Math.max(4, Math.round(Math.max(p.d, 20) / 10)), pts = [];
+    for (let k = 0; k <= n; k++) {
+      const t = k / n, off = k === 0 || k === n ? 0 : (k % 2 ? 6 : -6);
+      pts.push(`${p.x1 + (p.x2 - p.x1) * t + nx * off},${p.y1 + (p.y2 - p.y1) * t + ny * off}`);
+    }
+    el("polyline", { points: pts.join(" "), stroke, "stroke-width": 1.8, fill: "none" }, grp);
+  } else {
+    const a = { x1: p.x1, y1: p.y1, x2: p.x2, y2: p.y2, stroke, "stroke-width": 2 };
+    if (l.relation === "indirect") a["stroke-dasharray"] = "7 6";
+    el("line", a, grp);
+  }
+  el("line", { class: "hit", x1: p.x1, y1: p.y1, x2: p.x2, y2: p.y2 }, grp);
+}
+function drawRoom(g, r) {
+  const R = radius(r), selected = sel && sel.type === "room" && sel.id === r.id, from = linkFrom === r.id;
+  const grp = el("g", { class: "room", "data-id": r.id, transform: `translate(${r.layout.x},${r.layout.y})` }, g);
+  el("circle", { r: R, fill: colorOf(r), "fill-opacity": r.exterior ? 0.35 : 0.85,
+    stroke: selected || from ? "var(--sel)" : "rgba(0,0,0,.25)", "stroke-width": selected || from ? 4 : 1,
+    "stroke-dasharray": r.exterior ? "5 4" : "" }, grp);
+  if (r.isEntrance) el("circle", { r: R + 5, fill: "none", stroke: colorOf(r), "stroke-width": 2 }, grp);
+  const size = Math.max(10, Math.min(14, R / 3.2));
+  const words = String(r.name).split(" "), lines = [];
+  for (const w of words) {
+    const last = lines[lines.length - 1];
+    if (last && (last + " " + w).length * size * 0.56 <= 2 * R - 8) lines[lines.length - 1] = last + " " + w; else lines.push(w);
+  }
+  const top = -2 - (lines.length - 1) * size;
+  lines.forEach((line, i) => { const t = el("text", { "text-anchor": "middle", "font-size": size, "font-weight": 600, fill: "#111", y: top + i * size }, grp); t.textContent = line; });
+  const s = el("text", { "text-anchor": "middle", "font-size": size - 1, fill: "#222", y: size + 1 }, grp);
+  s.textContent = (r.count > 1 ? r.count + " × " : "") + fmt(r.area) + " m²";
+}
+function drawCompass() {
+  const g = $("compass"); g.innerHTML = "";
+  if (!doc.rooms.length) return;
+  let x1 = -Infinity, y0 = Infinity;
+  for (const r of doc.rooms) { x1 = Math.max(x1, r.layout.x + radius(r)); y0 = Math.min(y0, r.layout.y - radius(r)); }
+  const c = el("g", { transform: `translate(${x1 + 50},${y0 + 10}) rotate(${-(doc.project.northAngle || 0)})` }, g);
+  el("path", { d: "M0,-22 L7,8 L0,3 L-7,8 Z", fill: "var(--ink)" }, c);
+  const n = el("text", { y: -27, "text-anchor": "middle", "font-size": 12, fill: "var(--ink)", "font-weight": 600 }, c); n.textContent = "N";
+  if (doc.project.streetSide) {
+    const sv = streetVector(), cx = doc.rooms.reduce((s, r) => s + r.layout.x, 0) / doc.rooms.length;
+    let far = -Infinity;
+    for (const r of doc.rooms) far = Math.max(far, r.layout.x * sv.x + r.layout.y * sv.y + radius(r));
+    const cy = doc.rooms.reduce((s, r) => s + r.layout.y, 0) / doc.rooms.length;
+    const along = far + 40 - (cx * sv.x + cy * sv.y);
+    const px = cx + sv.x * along, py = cy + sv.y * along;
+    el("line", { x1: px - sv.y * 220, y1: py + sv.x * 220, x2: px + sv.y * 220, y2: py - sv.x * 220, stroke: "var(--muted)", "stroke-width": 6, "stroke-opacity": 0.35 }, g);
+    const t = el("text", { x: px, y: py + 4, "text-anchor": "middle", "font-size": 11, fill: "var(--muted)" }, g); t.textContent = "RUE";
+  }
+}
+function renderDiagram() {
+  const L = $("links"), R = $("rooms");
+  L.innerHTML = ""; R.innerHTML = "";
+  doc.links.forEach((l, i) => drawLink(L, l, i));
+  for (const r of doc.rooms) drawRoom(R, r);
+  drawCompass();
+  applyView();
+  const lg = zones().map((z) => `<span class="z"><span class="dot" style="background:${esc(z.color || "#adb5bd")}"></span>${esc(z.name)}</span>`).join("");
+  const rel = (k, svg) => `<span class="z"><svg width="34" height="12">${svg}</svg>${RELATIONS[k].name}</span>`;
+  $("legend").innerHTML = `<div style="margin-bottom:4px">${lg}</div><div>` +
+    rel("required", '<line x1="2" y1="3" x2="32" y2="3" stroke="currentColor" stroke-width="2"/><line x1="2" y1="9" x2="32" y2="9" stroke="currentColor" stroke-width="2"/>') +
+    rel("wanted", '<line x1="2" y1="6" x2="32" y2="6" stroke="currentColor" stroke-width="2"/>') +
+    rel("indirect", '<line x1="2" y1="6" x2="32" y2="6" stroke="currentColor" stroke-width="2" stroke-dasharray="6 5"/>') +
+    rel("avoid", '<polyline points="2,6 7,2 12,10 17,2 22,10 27,2 32,6" stroke="#c92a2a" fill="none" stroke-width="1.8"/>') + "</div>";
+  const t = totals();
+  $("status").textContent = linkMode
+    ? (linkFrom ? `Lien depuis ${roomById(linkFrom)?.name} : cliquer la 2e pièce` : "Mode lien : cliquer une 1re pièce")
+    : `${doc.rooms.length} pièces · ${fmt(t.net)} m² nets · ${fmt(t.gross)} m² bruts`;
+}
+
+// ---------- matrice d'adjacence ----------
+function linkBetween(a, b) { return doc.links.findIndex((l) => (l.a === a && l.b === b) || (l.a === b && l.b === a)); }
+function renderMatrix() {
+  const rooms = doc.rooms;
+  let h = "<tr><th></th>" + rooms.map((r) => `<th class="c"><div>${esc(r.name)}</div></th>`).join("") + "</tr>";
+  rooms.forEach((r, i) => {
+    h += `<tr><th class="r"><span class="dot" style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${esc(colorOf(r))};margin-right:6px"></span>${esc(r.name)}</th>`;
+    rooms.forEach((c, j) => {
+      if (j >= i) { h += '<td class="na"></td>'; return; }
+      const k = linkBetween(r.id, c.id), rel = k >= 0 ? doc.links[k].relation : null;
+      const color = rel === "avoid" ? "#c92a2a" : "";
+      h += `<td class="cell" data-a="${esc(r.id)}" data-b="${esc(c.id)}" title="${esc(r.name)} – ${esc(c.name)}: ${rel ? RELATIONS[rel].name : "aucune"}" style="color:${color}">${rel ? RELATIONS[rel].mark : ""}</td>`;
+    });
+    h += "</tr>";
+  });
+  $("matrix").innerHTML = rooms.length ? h : "<tr><td>Aucune pièce.</td></tr>";
+}
+$("matrix").addEventListener("click", (e) => {
+  const td = e.target.closest("td.cell"); if (!td) return;
+  const a = td.dataset.a, b = td.dataset.b, k = linkBetween(a, b);
+  const cur = k >= 0 ? doc.links[k].relation : null;
+  const next = REL_CYCLE[(REL_CYCLE.indexOf(cur) + 1) % REL_CYCLE.length];
+  if (k >= 0 && !next) doc.links.splice(k, 1);
+  else if (k >= 0) doc.links[k].relation = next;
+  else doc.links.push({ a, b, relation: next });
+  sel = null; changed();
+});
+
+// ---------- superficies ----------
+function totals() {
+  let net = 0, ext = 0;
+  for (const r of doc.rooms) { const a = r.area * (r.count || 1); if (r.exterior) ext += a; else net += a; }
+  const f = doc.project.grossFactor || 1;
+  return { net, ext, gross: net * f, f };
+}
+function renderAreas() {
+  const t = totals();
+  let h = '<tr><th>Pièce</th><th class="n">Nombre</th><th class="n">m² chacune</th><th class="n">m²</th></tr>';
+  const groups = [...zones().map((z) => ({ z, rooms: doc.rooms.filter((r) => r.zone === z.id) })),
+    { z: { name: "Sans zone", color: "#adb5bd" }, rooms: doc.rooms.filter((r) => !zoneOf(r)) }];
+  for (const g of groups) {
+    if (!g.rooms.length) continue;
+    const sum = g.rooms.reduce((s, r) => s + r.area * (r.count || 1), 0);
+    h += `<tr class="zone"><td><span class="chip" style="background:${esc(g.z.color)}">${esc(g.z.name)}</span></td><td></td><td></td><td class="n">${fmt(sum)}</td></tr>`;
+    for (const r of g.rooms) h += `<tr><td>${esc(r.name)}${r.exterior ? " <span class='hint'>(extérieur)</span>" : ""}</td><td class="n">${r.count || 1}</td><td class="n">${fmt(r.area)}</td><td class="n">${fmt(r.area * (r.count || 1))}</td></tr>`;
+  }
+  h += `<tr class="total"><td>Superficie nette habitable</td><td></td><td></td><td class="n">${fmt(t.net)}</td></tr>`;
+  h += `<tr><td>Coefficient brut / net</td><td></td><td></td><td class="n">× ${fmt(t.f)}</td></tr>`;
+  h += `<tr class="total"><td>Superficie brute estimée</td><td></td><td></td><td class="n">${fmt(t.gross)}</td></tr>`;
+  if (t.ext) h += `<tr><td>Espaces extérieurs et garage (hors brut)</td><td></td><td></td><td class="n">${fmt(t.ext)}</td></tr>`;
+  $("areas").innerHTML = h;
+}
+
+// ---------- fiches-locaux ----------
+function renderSheets() {
+  const out = doc.rooms.map((r) => {
+    const z = zoneOf(r), lv = (doc.levels || []).find((l) => l.id === r.level);
+    const meta = [z ? z.name : "Sans zone", lv ? lv.name : null, (r.count > 1 ? r.count + " × " : "") + fmt(r.area) + " m²",
+      r.areaMin || r.areaMax ? `de ${fmt(r.areaMin || r.area)} à ${fmt(r.areaMax || r.area)} m²` : null,
+      r.minWidth ? `largeur min. ${fmt(r.minWidth)} m` : null,
+      r.orientation && r.orientation.length ? "orientée " + r.orientation.map((d) => DIRS[d]).join(", ") : null,
+      r.isEntrance ? "entrée" : null, r.exterior ? "extérieur" : null].filter(Boolean).join(" · ");
+    const reqs = (r.requirements || []).map((q) => `<li><b>${esc(PRIOS[q.priority || "wanted"])}</b> · ${esc(CATS[q.category] || "Autre")} : ${esc(q.text)}</li>`).join("");
+    const links = doc.links.filter((l) => l.a === r.id || l.b === r.id).map((l) => {
+      const o = roomById(l.a === r.id ? l.b : l.a);
+      return `<li>${esc(RELATIONS[l.relation]?.name || l.relation)} : ${esc(o ? o.name : "?")}${l.kind && l.kind !== "any" ? " (" + esc(KINDS[l.kind]) + ")" : ""}${l.note ? " · " + esc(l.note) : ""}</li>`;
+    }).join("");
+    return `<div class="sheet"><h3><span class="chip" style="background:${esc(colorOf(r))}">${esc(r.id)}</span>${esc(r.name)}</h3>
+      <div class="meta">${esc(meta)}</div>
+      <b>Exigences</b>${reqs ? "<ul>" + reqs + "</ul>" : "<p class='hint'>Aucune.</p>"}
+      <b>Relations</b>${links ? "<ul>" + links + "</ul>" : "<p class='hint'>Aucune.</p>"}
+      ${r.notes ? "<b>Notes</b><p>" + esc(r.notes) + "</p>" : ""}</div>`;
+  });
+  $("sheets").innerHTML = `<h2 style="font-size:16px;margin:0 0 12px">${esc(doc.project.name || "Programme")}</h2>` + (out.join("") || "<p>Aucune pièce.</p>");
+}
+
+// ---------- panneau de droite ----------
+function opt(map, v) { return Object.entries(map).map(([k, n]) => `<option value="${k}"${k === v ? " selected" : ""}>${esc(n)}</option>`).join(""); }
+function renderSide() {
+  const s = $("side");
+  if (sel && sel.type === "room" && roomById(sel.id)) return roomPanel(s, roomById(sel.id));
+  if (sel && sel.type === "link" && doc.links[sel.i]) return linkPanel(s, doc.links[sel.i]);
+  projectPanel(s);
+}
+function projectPanel(s) {
+  const p = doc.project, pr = problems();
+  s.innerHTML = `<h2>Projet</h2>
+    <label>Nom</label><input data-p="name" value="${esc(p.name)}">
+    <label>Type de bâtiment</label><input data-p="buildingType" value="${esc(p.buildingType)}">
+    <div class="row"><div><label>Côté rue</label><select data-p="streetSide"><option value="">—</option>${opt(DIRS, p.streetSide)}</select></div>
+    <div><label>Nord (°)</label><input data-p="northAngle" type="number" step="5" value="${esc(p.northAngle ?? 0)}"></div></div>
+    <label>Coefficient brut / net</label><input data-p="grossFactor" type="number" step="0.01" min="1" value="${esc(p.grossFactor ?? 1.15)}">
+    <h2 style="margin-top:16px">Zones</h2>
+    ${zones().map((z, i) => `<div class="row" style="margin-bottom:4px"><input type="color" data-z="${i}" data-f="color" value="${esc(z.color || "#adb5bd")}" style="flex:0 0 36px;padding:0;height:28px">
+      <input data-z="${i}" data-f="name" value="${esc(z.name)}"><select data-z="${i}" data-f="privacy" style="flex:0 0 100px">${opt({ public: "Public", "semi-private": "Semi-privé", private: "Privé" }, z.privacy)}</select></div>`).join("")}
+    <h2 style="margin-top:16px">Vérification</h2>
+    ${pr.length ? `<ul class="problems">${pr.map((x) => `<li class="${x.bad ? "bad" : ""}">${esc(x.text)}</li>`).join("")}</ul>` : "<p class='hint'>Aucun problème.</p>"}
+    <p class="hint" style="margin-top:16px">Double-clic sur le fond : nouvelle pièce. Clic : choisir. Maj + clic sur une 2e pièce, ou <b>Lier</b> : lien. Glisser le fond : déplacer la vue, molette : zoom. Suppr : effacer.</p>`;
+  s.querySelectorAll("[data-p]").forEach((i) => i.addEventListener("change", () => {
+    const k = i.dataset.p;
+    p[k] = i.type === "number" ? num(i.value) : i.value || undefined;
+    changed(false);
+  }));
+  s.querySelectorAll("[data-z]").forEach((i) => i.addEventListener("change", () => {
+    if (!doc.zones || !doc.zones.length) doc.zones = clone(DEFAULT_ZONES);
+    doc.zones[+i.dataset.z][i.dataset.f] = i.value; changed(false);
+  }));
+}
+function roomPanel(s, r) {
+  const lv = doc.levels || [];
+  s.innerHTML = `<h2>Pièce</h2>
+    <label>Nom</label><input data-k="name" value="${esc(r.name)}">
+    <div class="row"><div><label>Superficie (m²)</label><input data-k="area" type="number" min="0.5" step="0.5" value="${esc(r.area)}"></div>
+    <div><label>Nombre</label><input data-k="count" type="number" min="1" step="1" value="${esc(r.count || 1)}"></div></div>
+    <div class="row"><div><label>Min (m²)</label><input data-k="areaMin" type="number" step="0.5" value="${esc(r.areaMin ?? "")}"></div>
+    <div><label>Max (m²)</label><input data-k="areaMax" type="number" step="0.5" value="${esc(r.areaMax ?? "")}"></div>
+    <div><label>Largeur min. (m)</label><input data-k="minWidth" type="number" step="0.1" value="${esc(r.minWidth ?? "")}"></div></div>
+    <label>Zone</label><select data-k="zone"><option value="">—</option>${zones().map((z) => `<option value="${esc(z.id)}"${z.id === r.zone ? " selected" : ""}>${esc(z.name)}</option>`).join("")}</select>
+    <label>Étage</label><select data-k="level"><option value="">—</option>${lv.map((l) => `<option value="${esc(l.id)}"${l.id === r.level ? " selected" : ""}>${esc(l.name)}</option>`).join("")}</select>
+    <label>Orientation voulue</label><div class="row">${Object.entries(DIRS).map(([k, n]) => `<label style="margin:0;color:var(--ink)"><input type="checkbox" data-o="${k}" style="width:auto"${(r.orientation || []).includes(k) ? " checked" : ""}> ${n}</label>`).join("")}</div>
+    <div class="row" style="margin-top:6px"><label style="margin:0;color:var(--ink)"><input type="checkbox" data-b="isEntrance" style="width:auto"${r.isEntrance ? " checked" : ""}> Entrée</label>
+    <label style="margin:0;color:var(--ink)"><input type="checkbox" data-b="exterior" style="width:auto"${r.exterior ? " checked" : ""}> Extérieur</label></div>
+    <label>Exigences et options</label>
+    <div id="reqs">${(r.requirements || []).map((q, i) => `<div class="req"><input data-q="${i}" data-f="text" value="${esc(q.text)}">
+      <select data-q="${i}" data-f="priority">${opt(PRIOS, q.priority || "wanted")}</select><button data-qdel="${i}" title="Retirer">×</button>
+      <select data-q="${i}" data-f="category" style="grid-column:1/3">${opt(CATS, q.category || "other")}</select></div>`).join("")}</div>
+    <button id="addReq">+ Exigence</button>
+    <label>Notes</label><textarea data-k="notes" rows="3">${esc(r.notes ?? "")}</textarea>
+    <label>Identifiant</label><input data-k="id" value="${esc(r.id)}">
+    <div class="row" style="margin-top:12px"><button id="close">Fermer</button><button id="del" class="danger">Supprimer</button></div>`;
+  s.querySelectorAll("[data-k]").forEach((i) => i.addEventListener("change", () => {
+    const k = i.dataset.k;
+    if (k === "id") { renameRoom(r, i.value); return; }
+    if (i.type === "number") { const v = num(i.value, NaN); if (isFinite(v)) r[k] = k === "count" ? Math.max(1, Math.round(v)) : v; else delete r[k]; }
+    else if (i.value) r[k] = i.value; else delete r[k];
+    if (r.count === 1) delete r.count;
+    changed(false);
+  }));
+  s.querySelectorAll("[data-o]").forEach((i) => i.addEventListener("change", () => {
+    const set = new Set(r.orientation || []); i.checked ? set.add(i.dataset.o) : set.delete(i.dataset.o);
+    r.orientation = Object.keys(DIRS).filter((d) => set.has(d)); if (!r.orientation.length) delete r.orientation; changed(false);
+  }));
+  s.querySelectorAll("[data-b]").forEach((i) => i.addEventListener("change", () => { if (i.checked) r[i.dataset.b] = true; else delete r[i.dataset.b]; changed(false); }));
+  s.querySelectorAll("[data-q]").forEach((i) => i.addEventListener("change", () => { r.requirements[+i.dataset.q][i.dataset.f] = i.value; changed(false); }));
+  s.querySelectorAll("[data-qdel]").forEach((b) => b.addEventListener("click", () => { r.requirements.splice(+b.dataset.qdel, 1); if (!r.requirements.length) delete r.requirements; changed(); }));
+  $("addReq").onclick = () => { (r.requirements = r.requirements || []).push({ category: "other", text: "", priority: "wanted" }); changed(); s.querySelector("#reqs .req:last-child input")?.focus(); };
+  $("close").onclick = () => { sel = null; render(); };
+  $("del").onclick = () => deleteSelection();
+}
+function renameRoom(r, value) {
+  const id = uniqueId(value, r), old = r.id;
+  for (const l of doc.links) { if (l.a === old) l.a = id; if (l.b === old) l.b = id; }
+  r.id = id; sel = { type: "room", id }; changed();
+}
+function linkPanel(s, l) {
+  const A = roomById(l.a), B = roomById(l.b);
+  s.innerHTML = `<h2>Lien</h2><p>${esc(A?.name || l.a)} ↔ ${esc(B?.name || l.b)}</p>
+    <label>Relation</label><select data-l="relation">${opt(Object.fromEntries(Object.entries(RELATIONS).map(([k, v]) => [k, v.name])), l.relation)}</select>
+    <label>Nature</label><select data-l="kind">${opt(KINDS, l.kind || "any")}</select>
+    <label>Note</label><input data-l="note" value="${esc(l.note ?? "")}">
+    <div class="row" style="margin-top:12px"><button id="close">Fermer</button><button id="del" class="danger">Supprimer</button></div>`;
+  s.querySelectorAll("[data-l]").forEach((i) => i.addEventListener("change", () => {
+    const k = i.dataset.l;
+    if (i.value && !(k === "kind" && i.value === "any")) l[k] = i.value; else delete l[k];
+    changed();
+  }));
+  $("close").onclick = () => { sel = null; render(); };
+  $("del").onclick = () => deleteSelection();
+}
+
+// ---------- actions ----------
+function render() {
+  renderDiagram();
+  if (current === "matrixView") renderMatrix();
+  if (current === "areasView") renderAreas();
+  if (current === "sheetsView") renderSheets();
+  renderSide();
+}
+function changed(side = true) {
+  save();
+  renderDiagram();
+  if (current === "matrixView") renderMatrix();
+  if (current === "areasView") renderAreas();
+  if (current === "sheetsView") renderSheets();
+  if (side) renderSide();
+  else if (!sel) projectPanel($("side"));
+}
+function addRoom(x, y) {
+  if (x === undefined) { const svg = $("svg"); x = (svg.clientWidth / 2 - view.x) / view.k; y = (svg.clientHeight / 2 - view.y) / view.k; }
+  const r = { id: uniqueId("piece"), name: "Nouvelle pièce", area: 10, layout: { x, y } };
+  const z = zones()[0]; if (z) r.zone = z.id;
+  if (doc.levels && doc.levels.length) r.level = doc.levels[0].id;
+  doc.rooms.push(r); sel = { type: "room", id: r.id }; changed();
+  setTimeout(() => { const i = $("side").querySelector('[data-k="name"]'); if (i) { i.focus(); i.select(); } });
+}
+function connect(a, b) {
+  if (a === b) return;
+  const rel = $("relation").value, k = linkBetween(a, b);
+  if (k >= 0) { doc.links[k].relation = rel; sel = { type: "link", i: k }; }
+  else { doc.links.push({ a, b, relation: rel }); sel = { type: "link", i: doc.links.length - 1 }; }
+  changed();
+}
+function deleteSelection() {
+  if (!sel) return;
+  if (sel.type === "room") { const id = sel.id; doc.rooms = doc.rooms.filter((r) => r.id !== id); doc.links = doc.links.filter((l) => l.a !== id && l.b !== id); }
+  else doc.links.splice(sel.i, 1);
+  sel = null; changed();
+}
+function setLinkMode(on) { linkMode = on; linkFrom = null; $("bLink").classList.toggle("on", on); renderDiagram(); }
+function showView(id) {
+  current = id;
+  document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.view === id));
+  document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === id));
+  render();
+}
+function download(name, text) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+// ---------- souris et clavier ----------
+(function pointer() {
+  const svg = $("svg");
+  let drag = null;
+  const toWorld = (e) => { const b = svg.getBoundingClientRect(); return { x: (e.clientX - b.left - view.x) / view.k, y: (e.clientY - b.top - view.y) / view.k }; };
+  svg.addEventListener("pointerdown", (e) => {
+    const g = e.target.closest(".room"), lk = e.target.closest(".link");
+    svg.setPointerCapture(e.pointerId);
+    if (g) {
+      const id = g.dataset.id;
+      if (linkMode) { if (!linkFrom) { linkFrom = id; renderDiagram(); } else { const f = linkFrom; linkFrom = null; connect(f, id); } return; }
+      if (e.shiftKey && sel && sel.type === "room" && sel.id !== id) { connect(sel.id, id); return; }
+      const r = roomById(id), w = toWorld(e);
+      drag = { type: "room", r, dx: w.x - r.layout.x, dy: w.y - r.layout.y, moved: false };
+      if (!(sel && sel.type === "room" && sel.id === id)) { sel = { type: "room", id }; render(); }
+    } else if (lk) {
+      sel = { type: "link", i: +lk.dataset.i }; render();
+    } else {
+      drag = { type: "pan", sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y, moved: false };
+    }
+  });
+  svg.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    if (drag.type === "room") { const w = toWorld(e); drag.r.layout = { x: w.x - drag.dx, y: w.y - drag.dy }; drag.moved = true; renderDiagram(); }
+    else { view.x = drag.vx + e.clientX - drag.sx; view.y = drag.vy + e.clientY - drag.sy; drag.moved = drag.moved || Math.abs(e.clientX - drag.sx) + Math.abs(e.clientY - drag.sy) > 3; applyView(); }
+  });
+  svg.addEventListener("pointerup", () => {
+    if (drag && drag.type === "room" && drag.moved) save();
+    if (drag && drag.type === "pan" && !drag.moved && (sel || linkFrom)) { sel = null; linkFrom = null; render(); }
+    drag = null;
+  });
+  svg.addEventListener("dblclick", (e) => { if (!e.target.closest(".room") && !e.target.closest(".link")) { const w = toWorld(e); addRoom(w.x, w.y); } });
+  svg.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const b = svg.getBoundingClientRect(), mx = e.clientX - b.left, my = e.clientY - b.top;
+    const k = Math.min(4, Math.max(0.2, view.k * Math.exp(-e.deltaY * 0.0015)));
+    view.x = mx - ((mx - view.x) * k) / view.k; view.y = my - ((my - view.y) * k) / view.k; view.k = k; applyView();
+  }, { passive: false });
+})();
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest("input, textarea, select") || $("jsonDlg").open) return;
+  if (e.key === "Delete" || e.key === "Backspace") { deleteSelection(); e.preventDefault(); }
+  else if (e.key === "Escape") { sel = null; setLinkMode(false); render(); }
+  else if (e.key.toLowerCase() === "l") setLinkMode(!linkMode);
+  else if (e.key.toLowerCase() === "n") addRoom();
+});
+
+// ---------- barre d'outils ----------
+$("bNew").onclick = () => load({ format: FORMAT, project: { name: "Nouveau programme", streetSide: "south", grossFactor: 1.15 }, zones: clone(DEFAULT_ZONES), levels: [{ id: "rdc", name: "Rez-de-chaussée", elevation: 0 }], rooms: [], links: [] });
+$("bExample").onclick = () => load(clone(EXAMPLE));
+$("bImport").onclick = () => $("file").click();
+$("file").onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  try { load(JSON.parse(await f.text())); } catch (err) { openJson(await f.text(), "Ouverture impossible : " + err.message); }
+  e.target.value = "";
+};
+$("bExport").onclick = () => download(slug(doc.project.name || "programme") + ".json", JSON.stringify(exportDoc(), null, 2));
+$("bJson").onclick = () => openJson(JSON.stringify(exportDoc(), null, 2), "");
+function openJson(text, err) { $("jsonText").value = text; $("jsonErr").textContent = err; $("jsonDlg").showModal(); }
+$("jCancel").onclick = () => $("jsonDlg").close();
+$("jCopy").onclick = () => navigator.clipboard && navigator.clipboard.writeText($("jsonText").value);
+$("jApply").onclick = () => {
+  try { load(JSON.parse($("jsonText").value), false); $("jsonDlg").close(); }
+  catch (err) { $("jsonErr").textContent = err.message; }
+};
+$("bAdd").onclick = () => addRoom();
+$("bLink").onclick = () => setLinkMode(!linkMode);
+$("bArrange").onclick = () => { arrange(false); renderDiagram(); fitView(); save(); };
+$("bFit").onclick = () => fitView();
+$("bPrint").onclick = () => window.print();
+document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => showView(b.dataset.view)));
+window.addEventListener("resize", () => applyView());
+
+// Interface pour la palette et les tests : lire ou remplacer le programme.
+window.programme = { get: exportDoc, set: (d) => load(d), problems: () => problems(), totals: () => totals() };
+if (window.chrome && window.chrome.webview) window.chrome.webview.addEventListener("message", (e) => { if (e.data && e.data.type === "load") load(e.data.programme); });
+
+// ---------- demarrage ----------
+(function start() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(STORE) || "null"); } catch (e) { saved = null; }
+  try { load(saved || clone(EXAMPLE)); } catch (e) { load(clone(EXAMPLE)); }
+})();
+</script>
+</body>
+</html>

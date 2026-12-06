@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aggio-labs.github.io/schemas/aggioassistant/programme-1.json",
+  "title": "AggioAssistant - Programme (diagramme de bulles)",
+  "description": "Brouillon 0.1. Un seul format pour l'editeur de bulles, les outils MCP, le plan schematique et les fiches-locaux. Unites SI (m2, m).",
+  "type": "object",
+  "required": ["format", "rooms", "links"],
+  "properties": {
+    "format": { "const": "aggioassistant.programme/1" },
+    "project": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "buildingType": { "type": "string", "examples": ["maison unifamiliale", "duplex", "bureau", "ecole"] },
+        "northAngle": { "type": "number", "description": "Angle du nord en degres, 0 = haut de l'ecran, sens horaire." },
+        "streetSide": { "enum": ["north", "east", "south", "west"] },
+        "views": { "type": "array", "items": { "enum": ["north", "east", "south", "west"] } },
+        "grossFactor": { "type": "number", "minimum": 1, "description": "Coefficient brut/net (murs, circulations). Ex. 1.15." },
+        "notes": { "type": "string" }
+      }
+    },
+    "zones": {
+      "type": "array",
+      "description": "Zones de couleur. Si absent, les zones par defaut : day, night, service, public, private.",
+      "items": {
+        "type": "object",
+        "required": ["id", "name"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+          "name": { "type": "string" },
+          "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+          "privacy": { "enum": ["public", "semi-private", "private"] }
+        }
+      }
+    },
+    "levels": {
+      "type": "array",
+      "description": "Etages, pour le diagramme d'empilement.",
+      "items": {
+        "type": "object",
+        "required": ["id", "name"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "elevation": { "type": "number" }
+        }
+      }
+    },
+    "rooms": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "area"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+          "name": { "type": "string" },
+          "area": { "type": "number", "exclusiveMinimum": 0, "description": "Superficie nette visee, m2." },
+          "areaMin": { "type": "number" },
+          "areaMax": { "type": "number" },
+          "count": { "type": "integer", "minimum": 1, "default": 1 },
+          "zone": { "type": "string", "description": "id d'une zone." },
+          "level": { "type": "string", "description": "id d'un etage." },
+          "isEntrance": { "type": "boolean" },
+          "exterior": { "type": "boolean", "description": "Terrasse, balcon: hors superficie habitable." },
+          "orientation": { "type": "array", "items": { "enum": ["north", "east", "south", "west"] } },
+          "minWidth": { "type": "number", "description": "Largeur minimale, m." },
+          "requirements": {
+            "type": "array",
+            "description": "Options et exigences (fiche-local).",
+            "items": {
+              "type": "object",
+              "required": ["text"],
+              "properties": {
+                "category": { "enum": ["light", "ventilation", "plumbing", "electrical", "finish", "furniture", "acoustic", "access", "other"] },
+                "text": { "type": "string" },
+                "priority": { "enum": ["required", "wanted", "optional"], "default": "wanted" }
+              }
+            }
+          },
+          "notes": { "type": "string" },
+          "layout": {
+            "type": "object",
+            "description": "Position de la bulle dans l'editeur, ignoree par le reste.",
+            "properties": { "x": { "type": "number" }, "y": { "type": "number" } }
+          }
+        }
+      }
+    },
+    "links": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["a", "b", "relation"],
+        "properties": {
+          "a": { "type": "string", "description": "id d'une piece." },
+          "b": { "type": "string", "description": "id d'une piece." },
+          "relation": {
+            "enum": ["required", "wanted", "indirect", "avoid"],
+            "description": "required = lien direct obligatoire (trait epais), wanted = souhaitable (trait simple), indirect = indirect ou visuel (pointille), avoid = separation voulue (zigzag)."
+          },
+          "kind": { "enum": ["door", "opening", "visual", "acoustic", "any"], "default": "any" },
+          "note": { "type": "string" }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "format": "aggioassistant.programme/1",
+  "project": { "name": "Maison exemple", "buildingType": "maison unifamiliale", "northAngle": 0, "streetSide": "south", "views": ["north"], "grossFactor": 1.15 },
+  "zones": [
+    { "id": "day", "name": "Jour", "color": "#F2A541", "privacy": "semi-private" },
+    { "id": "night", "name": "Nuit", "color": "#4C6EF5", "privacy": "private" },
+    { "id": "service", "name": "Services", "color": "#868E96", "privacy": "semi-private" },
+    { "id": "public", "name": "Accueil", "color": "#2BB3A3", "privacy": "public" }
+  ],
+  "levels": [ { "id": "rdc", "name": "Rez-de-chaussée", "elevation": 0 } ],
+  "rooms": [
+    { "id": "entree", "name": "Entrée", "area": 6, "zone": "public", "level": "rdc", "isEntrance": true,
+      "requirements": [ { "category": "furniture", "text": "Garde-robe", "priority": "required" } ] },
+    { "id": "sejour", "name": "Séjour", "area": 24, "zone": "day", "level": "rdc", "orientation": ["north"],
+      "requirements": [ { "category": "light", "text": "Grande fenestration vers la vue", "priority": "required" } ] },
+    { "id": "cuisine", "name": "Cuisine", "area": 14, "zone": "day", "level": "rdc",
+      "requirements": [ { "category": "furniture", "text": "Îlot", "priority": "wanted" } ] },
+    { "id": "salle-manger", "name": "Salle à manger", "area": 12, "zone": "day", "level": "rdc" },
+    { "id": "chambre-1", "name": "Chambre principale", "area": 14, "zone": "night", "level": "rdc" },
+    { "id": "chambre-2", "name": "Chambre", "area": 10, "zone": "night", "level": "rdc", "count": 2 },
+    { "id": "sdb", "name": "Salle de bain", "area": 7, "zone": "night", "level": "rdc",
+      "requirements": [ { "category": "plumbing", "text": "Douche et bain séparés", "priority": "wanted" } ] },
+    { "id": "buanderie", "name": "Buanderie", "area": 5, "zone": "service", "level": "rdc" },
+    { "id": "garage", "name": "Garage", "area": 22, "zone": "service", "level": "rdc", "exterior": true }
+  ],
+  "links": [
+    { "a": "entree", "b": "sejour", "relation": "required", "kind": "opening" },
+    { "a": "sejour", "b": "salle-manger", "relation": "required", "kind": "opening" },
+    { "a": "salle-manger", "b": "cuisine", "relation": "required" },
+    { "a": "cuisine", "b": "garage", "relation": "wanted", "kind": "door", "note": "Épicerie" },
+    { "a": "entree", "b": "garage", "relation": "wanted" },
+    { "a": "chambre-1", "b": "sdb", "relation": "wanted" },
+    { "a": "chambre-2", "b": "sdb", "relation": "required" },
+    { "a": "buanderie", "b": "sdb", "relation": "wanted", "note": "Plomberie groupée" },
+    { "a": "sejour", "b": "chambre-1", "relation": "avoid", "kind": "acoustic" },
+    { "a": "cuisine", "b": "sejour", "relation": "indirect", "kind": "visual" }
+  ]
+}
