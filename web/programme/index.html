@@ -3611,6 +3611,8 @@ function isModelItem(r) { return !!(r && (r.isModel || r.inModel)); }
 function buildingRooms() { return doc.rooms.filter((r) => !isModelItem(r)); }
 function modelRooms(m) { return doc.rooms.filter((r) => r.inModel === m.id); }
 function modelUsers(m) { return doc.rooms.filter((r) => r.model === m.id); }
+// The dwellings of a model in the building: each bubble times its count and its floors.
+function modelCount(m) { return modelUsers(m).reduce((a, u) => a + (u.count || 1) * floorsOf(levelsOf(u)[0]), 0); }
 function modelOf(u) { const m = u && u.model ? roomById(u.model) : null; return m && m.isModel ? m : null; }
 // The kind of a room of a dwelling, from its name: where the plan puts it.
 function suiteKind(r) {
@@ -3618,12 +3620,13 @@ function suiteKind(r) {
   return /cuisine|kitchen|cuisinette/i.test(n) ? "kitchen" : /bain|salle d'eau|toilette|wc|bath|powder/i.test(n) ? "bath" : /rangement|walk|garde-robe|placard|storage|closet|buanderie|laundry|lavage/i.test(n) ? "storage"
     : /entr[ée]e|vestibule|hall|foyer/i.test(n) ? "entry" : /chambre|bedroom|dortoir/i.test(n) ? "bedroom" : "living";
 }
-function createModel(u) {
+function createModel(u, o = {}) {
   const rs = visibleRooms().filter((r) => !isModelItem(r));
-  const x = Math.max(0, ...rs.map((r) => r.layout.x + radius(r))) + 260, y = u.layout ? u.layout.y : 0;
-  const m = { id: uniqueId("modele " + u.name), name: "Modèle " + u.name, isModel: true, size: 175, area: 0, layout: { x, y } };
+  const x = o.x ?? Math.max(0, ...rs.map((r) => r.layout.x + radius(r))) + 260, y = o.y ?? (u.layout ? u.layout.y : 0);
+  const name = o.name || "Modèle " + u.name;
+  const m = { id: uniqueId(name), name, isModel: true, size: 175, area: 0, layout: { x, y } };
   doc.rooms.push(m);
-  const list = suiteDefault(u), ids = [];
+  const list = suiteDefault(o.area ? { ...u, area: o.area } : u), ids = [];
   list.forEach((x0, i) => { const a = (i / list.length) * Math.PI * 2 - Math.PI / 2, r = { id: uniqueId(x0.name + " " + u.name), name: x0.name, area: x0.area, inModel: m.id, layout: { x: x + Math.cos(a) * 105, y: y + Math.sin(a) * 105 } };
     if (u.zone) r.zone = u.zone; doc.rooms.push(r); ids.push([x0.kind, r.id]); });
   const of = (k) => ids.filter((x) => x[0] === k).map((x) => x[1]), liv = of("living")[0], ent = of("entry")[0];
@@ -3634,6 +3637,24 @@ function createModel(u) {
   for (const b of of("storage")) link(b, ent || liv, "wanted");
   u.model = m.id;
   return m;
+}
+// The type of a dwelling, from its name: studio, 3½, 4½, 5½... (null when its name gives none).
+function unitType(u) { if (/studio|1\s*½/i.test(u.name)) return "studio"; const m = String(u.name).match(/(\d+)\s*(?:½|1\/2|\.5)/); return m ? m[1] + "½" : null; }
+// The templates come with one model of a typical dwelling per type (studio, 3½, 4½, 5½), drawn in
+// the diagram beside the building and applied to every dwelling of that type: the same model
+// everywhere. Its rooms are sized to the mean area of those dwellings.
+function typicalModels() {
+  const units = buildingRooms().filter((r) => r.unit && !r.model && unitType(r));
+  if (!units.length) return;
+  const types = [...new Set(units.map(unitType))].sort((a, b) => (a === "studio" ? -1 : b === "studio" ? 1 : parseInt(a) - parseInt(b)));
+  const rs = buildingRooms().filter((r) => r.layout);
+  const x0 = Math.max(0, ...rs.map((r) => r.layout.x + radius(r))) + 300, y0 = Math.min(0, ...rs.map((r) => r.layout.y - radius(r))) + 175;
+  const cols = types.length > 2 ? 2 : 1;
+  types.forEach((t, i) => {
+    const of = units.filter((u) => unitType(u) === t), area = Math.round(of.reduce((a, u) => a + u.area, 0) / of.length);
+    const m = createModel(of[0], { name: t === "studio" ? "Modèle studio" : "Modèle " + t, area, x: x0 + (i % cols) * 420, y: y0 + Math.floor(i / cols) * 420 });
+    for (const u of of) u.model = m.id;
+  });
 }
 // A level can stand for several identical floors (count), the typical floors of a tower.
 function floorsOf(id) { const l = levelById(id); return l && l.count > 1 ? l.count : 1; }
@@ -4045,7 +4066,7 @@ function drawRoom(g, r) {
   if (r.isModel) {
     // A model of dwelling: a large dashed bubble around its rooms, its name on top.
     el("circle", { r: R, fill: "#7048e8", "fill-opacity": 0.06, stroke: selected || from ? "var(--sel)" : "#7048e8", "stroke-width": selected || from ? 4 : 2, "stroke-dasharray": "10 6" }, grp);
-    const rooms = modelRooms(r), n = modelUsers(r).length;
+    const rooms = modelRooms(r), n = modelCount(r);
     const t = el("text", { "text-anchor": "middle", "font-size": 14, "font-weight": 700, fill: "#5f3dc4", y: -R + 20 }, grp); t.textContent = r.name;
     const u = el("text", { "text-anchor": "middle", "font-size": 11, fill: "#5f3dc4", y: -R + 35 }, grp);
     u.textContent = `${rooms.length} pièces · ${fmt(rooms.reduce((a, x) => a + (x.area || 0) * (x.count || 1), 0))} m² · ${n ? n + " logement" + (n > 1 ? "s" : "") : "aucun logement relié"}`;
@@ -4335,7 +4356,8 @@ function useTemplate(id) {
   const entry = p.rooms.find((r) => r.isEntrance && r.level);
   curLevel = entry ? entry.level : "*";
   win = null; if ($("newDlg").open) $("newDlg").close();
-  load(p);
+  load(p, false);
+  typicalModels(); render(); fitView(); save();
   showView("diagram");
   toast(`Modèle « ${tr(t.name)} »`);
   if (!undo) $("toastUndo").hidden = true;
