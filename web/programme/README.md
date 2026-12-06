@@ -16,6 +16,7 @@ The architectural programme of a building, drawn as a bubble diagram: each room 
 - **Matrice**: the triangular adjacency matrix; a click on a cell cycles its relation.
 - **Superficies**: net area per zone, gross factor, gross area, exterior spaces apart.
 - **Fiches-locaux**: one sheet per room (requirements, relations), printable.
+- **A room's menu**: right-click (a long press with a finger or a pen) opens it: link to another room (by relation), details, delete (undone with Annuler or Ctrl+Z). Two fingers zoom, a double tap adds a room; on a phone the details open in a bottom sheet.
 - The programme is kept in the browser (`localStorage`) and saved or opened as a JSON file.
 
 ## With a plug-in

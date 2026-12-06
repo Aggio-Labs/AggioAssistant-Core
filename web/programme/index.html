@@ -17,7 +17,7 @@
   }
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--ink);
   font: 13px/1.4 "Segoe UI", system-ui, -apple-system, sans-serif; }
 button, select, input, textarea { font: inherit; color: inherit; }
 button { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
@@ -27,7 +27,8 @@ button.on { background: var(--accent); color: var(--accent-ink); border-color: v
 button.danger { color: var(--danger); }
 input, select, textarea { background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; width: 100%; }
 label { display: block; color: var(--muted); font-size: 12px; margin: 8px 0 2px; }
-#app { display: grid; grid-template-rows: auto 1fr; height: 100%; }
+#app { display: grid; grid-template-rows: auto 1fr; grid-template-columns: minmax(0, 1fr); height: 100%; }
+#app > * { min-width: 0; }
 header { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 header h1 { font-size: 14px; margin: 0 12px 0 0; font-weight: 600; }
 header .sep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
@@ -38,11 +39,12 @@ main { display: grid; grid-template-columns: 1fr 300px; min-height: 0; }
 .view { position: absolute; inset: 0; overflow: auto; display: none; }
 .view.active { display: block; }
 #diagram { background: var(--canvas); overflow: hidden; }
-#svg { width: 100%; height: 100%; display: block; touch-action: none; user-select: none; }
+#svg { width: 100%; height: 100%; display: block; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 #svg .room { cursor: grab; }
 #svg .room text { pointer-events: none; }
 #svg .link { cursor: pointer; }
 #svg .hit { stroke: transparent; stroke-width: 14; fill: none; }
+#sheetX { position: sticky; top: 0; float: right; z-index: 2; width: 40px; height: 40px; border-radius: 20px; padding: 0; margin: -4px -4px 0 6px; }
 aside { background: var(--panel); border-left: 1px solid var(--line); overflow: auto; padding: 12px; }
 aside h2 { font-size: 13px; margin: 0 0 6px; }
 aside .hint { color: var(--muted); font-size: 12px; }
@@ -77,6 +79,35 @@ table { border-collapse: collapse; }
 .problems .bad { color: var(--danger); }
 dialog { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; width: min(760px, 92vw); }
 dialog textarea { height: 50vh; font-family: Consolas, monospace; font-size: 12px; }
+#menu { position: fixed; z-index: 20; display: none; min-width: 210px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 28px rgba(0,0,0,.22); padding: 6px; }
+#menu.open { display: block; }
+#menu .t { font-weight: 600; padding: 6px 10px 4px; }
+#menu .rels { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; padding: 4px 6px 6px; }
+#menu .rels button { display: flex; align-items: center; gap: 6px; padding: 8px; font-size: 12px; min-height: 40px; }
+#menu .rels svg { flex: none; }
+#menu .item { display: block; width: 100%; text-align: left; border: none; background: none; padding: 10px; border-radius: 8px; min-height: 44px; font-size: 14px; }
+#menu .item:hover { background: var(--bg); }
+#menu .sub { color: var(--muted); font-size: 12px; padding: 4px 10px 0; }
+#toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 30; display: none; background: var(--ink); color: var(--panel); border-radius: 10px; padding: 8px 8px 8px 14px; align-items: center; gap: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
+#toast.open { display: flex; }
+#toast button { background: none; border: none; color: var(--accent); font-weight: 600; }
+.mobile { display: none; }
+@media (max-width: 760px) {
+  header { gap: 6px; padding: 6px 8px; }
+  header h1 { width: 100%; margin: 0; }
+  header .sep { display: none; }
+  button, select { min-height: 36px; }
+  .mobile { display: inline-block; }
+  main { grid-template-columns: 1fr; }
+  aside { position: fixed; left: 0; right: 0; bottom: 0; max-height: 62vh; z-index: 15; border-left: none; border-top: 1px solid var(--line);
+    border-radius: 14px 14px 0 0; box-shadow: 0 -8px 28px rgba(0,0,0,.2); transform: translateY(105%); transition: transform .2s; }
+  body.sheet aside { transform: none; }
+  input, select, textarea { font-size: 16px; }
+  #legend { font-size: 11px; padding: 6px 8px; right: 10px; }
+  #legend .rels { display: none; }
+  #status { left: 10px; right: auto; }
+}
+@media (prefers-reduced-motion: reduce) { aside { transition: none; } }
 @media print {
   header, aside, #legend, #status, .noprint { display: none !important; }
   main { display: block; }
@@ -107,6 +138,7 @@ dialog textarea { height: 50vh; font-family: Consolas, monospace; font-size: 12p
     </select>
     <button id="bArrange" title="Disposer les bulles selon les liens et l'intimité">Disposer</button>
     <button id="bFit" title="Tout voir">Cadrer</button>
+    <button id="bProject" class="mobile" title="Projet, zones et vérification">Projet</button>
     <span class="sep"></span>
     <div class="tabs">
       <button data-view="diagram" class="on">Diagramme</button>
@@ -120,7 +152,7 @@ dialog textarea { height: 50vh; font-family: Consolas, monospace; font-size: 12p
       <div id="diagram" class="view active">
         <svg id="svg"><defs>
           <pattern id="gridp" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="var(--grid)"/></pattern>
-        </defs><g id="world"><rect x="-5000" y="-5000" width="10000" height="10000" fill="url(#gridp)" id="bg"/><g id="links"></g><g id="rooms"></g><g id="compass"></g></g></svg>
+        </defs><g id="world"><rect x="-5000" y="-5000" width="10000" height="10000" fill="url(#gridp)" id="bg"/><g id="links"></g><g id="rooms"></g><g id="wire"></g><g id="compass"></g></g></svg>
         <div id="legend"></div>
         <div id="status"></div>
       </div>
@@ -132,9 +164,11 @@ dialog textarea { height: 50vh; font-family: Consolas, monospace; font-size: 12p
         <p class="noprint"><button id="bPrint">Imprimer les fiches</button></p>
         <div id="sheets"></div></div></div>
     </div>
-    <aside id="side"></aside>
+    <aside id="sheet"><button id="sheetX" class="mobile" title="Fermer">✕</button><div id="side"></div></aside>
   </main>
 </div>
+<div id="menu" role="menu"></div>
+<div id="toast"><span id="toastText"></span><button id="toastUndo">Annuler</button></div>
 <dialog id="jsonDlg">
   <h2 style="margin-top:0;font-size:14px">Programme (JSON)</h2>
   <textarea id="jsonText" spellcheck="false"></textarea>
@@ -217,7 +251,8 @@ const EXAMPLE = {
 // ---------- etat ----------
 let doc = null;
 let sel = null;                  // { type: "room", id } | { type: "link", i } | null
-let linkMode = false, linkFrom = null;
+let linkMode = false, linkFrom = null, linkOnce = false;
+let undo = null, toastTimer = null;
 let view = { x: 0, y: 0, k: 1 };
 let current = "diagram";
 
@@ -492,14 +527,14 @@ function renderDiagram() {
   applyView();
   const lg = zones().map((z) => `<span class="z"><span class="dot" style="background:${esc(z.color || "#adb5bd")}"></span>${esc(z.name)}</span>`).join("");
   const rel = (k, svg) => `<span class="z"><svg width="34" height="12">${svg}</svg>${RELATIONS[k].name}</span>`;
-  $("legend").innerHTML = `<div style="margin-bottom:4px">${lg}</div><div>` +
+  $("legend").innerHTML = `<div style="margin-bottom:4px">${lg}</div><div class="rels">` +
     rel("required", '<line x1="2" y1="3" x2="32" y2="3" stroke="currentColor" stroke-width="2"/><line x1="2" y1="9" x2="32" y2="9" stroke="currentColor" stroke-width="2"/>') +
     rel("wanted", '<line x1="2" y1="6" x2="32" y2="6" stroke="currentColor" stroke-width="2"/>') +
     rel("indirect", '<line x1="2" y1="6" x2="32" y2="6" stroke="currentColor" stroke-width="2" stroke-dasharray="6 5"/>') +
     rel("avoid", '<polyline points="2,6 7,2 12,10 17,2 22,10 27,2 32,6" stroke="#c92a2a" fill="none" stroke-width="1.8"/>') + "</div>";
   const t = totals();
   $("status").textContent = linkMode
-    ? (linkFrom ? `Lien depuis ${roomById(linkFrom)?.name} : cliquer la 2e pièce` : "Mode lien : cliquer une 1re pièce")
+    ? (linkFrom ? `Lien ${RELATIONS[$("relation").value].name.toLowerCase()} depuis ${roomById(linkFrom)?.name} : toucher ou glisser vers l'autre pièce` : "Mode lien : cliquer une 1re pièce")
     : `${doc.rooms.length} pièces · ${fmt(t.net)} m² nets · ${fmt(t.gross)} m² bruts`;
 }
 
@@ -600,7 +635,9 @@ function projectPanel(s) {
       <input data-z="${i}" data-f="name" value="${esc(z.name)}"><select data-z="${i}" data-f="privacy" style="flex:0 0 100px">${opt({ public: "Public", "semi-private": "Semi-privé", private: "Privé" }, z.privacy)}</select></div>`).join("")}
     <h2 style="margin-top:16px">Vérification</h2>
     ${pr.length ? `<ul class="problems">${pr.map((x) => `<li class="${x.bad ? "bad" : ""}">${esc(x.text)}</li>`).join("")}</ul>` : "<p class='hint'>Aucun problème.</p>"}
-    <p class="hint" style="margin-top:16px">Double-clic sur le fond : nouvelle pièce. Clic : choisir. Maj + clic sur une 2e pièce, ou <b>Lier</b> : lien. Glisser le fond : déplacer la vue, molette : zoom. Suppr : effacer.</p>`;
+    <button class="mobile" id="closeSheet" style="width:100%;margin-top:12px">Fermer</button>
+    <p class="hint" style="margin-top:16px">Double-clic (ou double appui) sur le fond : nouvelle pièce. Glisser une pièce : la déplacer. <b>Clic droit</b> (ou <b>appui long</b> au doigt) sur une pièce : son menu, pour la lier à une autre, voir ses détails ou la supprimer. Aussi Maj + clic, ou <b>Lier</b>. Glisser le fond : déplacer la vue ; molette ou deux doigts : zoom. Suppr : effacer.</p>`;
+  s.querySelector("#closeSheet").onclick = () => openSheet(false);
   s.querySelectorAll("[data-p]").forEach((i) => i.addEventListener("change", () => {
     const k = i.dataset.p;
     p[k] = i.type === "number" ? num(i.value) : i.value || undefined;
@@ -649,7 +686,7 @@ function roomPanel(s, r) {
   s.querySelectorAll("[data-q]").forEach((i) => i.addEventListener("change", () => { r.requirements[+i.dataset.q][i.dataset.f] = i.value; changed(false); }));
   s.querySelectorAll("[data-qdel]").forEach((b) => b.addEventListener("click", () => { r.requirements.splice(+b.dataset.qdel, 1); if (!r.requirements.length) delete r.requirements; changed(); }));
   $("addReq").onclick = () => { (r.requirements = r.requirements || []).push({ category: "other", text: "", priority: "wanted" }); changed(); s.querySelector("#reqs .req:last-child input")?.focus(); };
-  $("close").onclick = () => { sel = null; render(); };
+  $("close").onclick = () => { sel = null; openSheet(false); render(); };
   $("del").onclick = () => deleteSelection();
 }
 function renameRoom(r, value) {
@@ -669,7 +706,7 @@ function linkPanel(s, l) {
     if (i.value && !(k === "kind" && i.value === "any")) l[k] = i.value; else delete l[k];
     changed();
   }));
-  $("close").onclick = () => { sel = null; render(); };
+  $("close").onclick = () => { sel = null; openSheet(false); render(); };
   $("del").onclick = () => deleteSelection();
 }
 
@@ -696,6 +733,7 @@ function addRoom(x, y) {
   const z = zones()[0]; if (z) r.zone = z.id;
   if (doc.levels && doc.levels.length) r.level = doc.levels[0].id;
   doc.rooms.push(r); sel = { type: "room", id: r.id }; changed();
+  openSheet(true);
   setTimeout(() => { const i = $("side").querySelector('[data-k="name"]'); if (i) { i.focus(); i.select(); } });
 }
 function connect(a, b) {
@@ -703,15 +741,59 @@ function connect(a, b) {
   const rel = $("relation").value, k = linkBetween(a, b);
   if (k >= 0) { doc.links[k].relation = rel; sel = { type: "link", i: k }; }
   else { doc.links.push({ a, b, relation: rel }); sel = { type: "link", i: doc.links.length - 1 }; }
+  if (linkOnce) { linkOnce = false; linkMode = false; linkFrom = null; $("bLink").classList.remove("on"); }
   changed();
 }
 function deleteSelection() {
   if (!sel) return;
-  if (sel.type === "room") { const id = sel.id; doc.rooms = doc.rooms.filter((r) => r.id !== id); doc.links = doc.links.filter((l) => l.a !== id && l.b !== id); }
-  else doc.links.splice(sel.i, 1);
-  sel = null; changed();
+  undo = clone(doc);
+  let what;
+  if (sel.type === "room") { const id = sel.id; what = `${roomById(id)?.name || id} supprimée`; doc.rooms = doc.rooms.filter((r) => r.id !== id); doc.links = doc.links.filter((l) => l.a !== id && l.b !== id); }
+  else { what = "Lien supprimé"; doc.links.splice(sel.i, 1); }
+  sel = null; openSheet(false); changed();
+  toast(what);
 }
-function setLinkMode(on) { linkMode = on; linkFrom = null; $("bLink").classList.toggle("on", on); renderDiagram(); }
+function toast(text) {
+  $("toastText").textContent = text; $("toast").classList.add("open");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $("toast").classList.remove("open"), 6000);
+}
+function undoLast() {
+  if (!undo) return;
+  doc = undo; undo = null; sel = null; $("toast").classList.remove("open"); changed();
+}
+function setLinkMode(on) { linkMode = on; linkFrom = null; linkOnce = false; $("bLink").classList.toggle("on", on); $("wire").innerHTML = ""; renderDiagram(); }
+// Panneau du bas (telephone) : les details d'une piece ou d'un lien, ou le projet.
+function openSheet(on) { document.body.classList.toggle("sheet", !!on); }
+function startLink(id, rel) {
+  $("relation").value = rel;
+  linkMode = true; linkOnce = true; linkFrom = id; sel = null;
+  $("bLink").classList.add("on"); openSheet(false); render();
+}
+// Menu d'une piece : appui long au doigt, clic droit a la souris.
+function openMenu(id, x, y) {
+  const r = roomById(id); if (!r) return;
+  sel = { type: "room", id }; render();
+  const icon = (k) => ({
+    required: '<line x1="2" y1="4" x2="26" y2="4" stroke="currentColor" stroke-width="2"/><line x1="2" y1="10" x2="26" y2="10" stroke="currentColor" stroke-width="2"/>',
+    wanted: '<line x1="2" y1="7" x2="26" y2="7" stroke="currentColor" stroke-width="2"/>',
+    indirect: '<line x1="2" y1="7" x2="26" y2="7" stroke="currentColor" stroke-width="2" stroke-dasharray="5 4"/>',
+    avoid: '<polyline points="2,7 6,3 10,11 14,3 18,11 22,3 26,7" stroke="#c92a2a" fill="none" stroke-width="1.8"/>' }[k]);
+  const m = $("menu");
+  m.innerHTML = `<div class="t">${esc(r.name)}</div><div class="sub">Lier à une autre pièce</div>
+    <div class="rels">${Object.entries(RELATIONS).map(([k, v]) => `<button data-rel="${k}" role="menuitem"><svg width="28" height="14">${icon(k)}</svg>${esc(v.name)}</button>`).join("")}</div>
+    <button class="item" data-act="details" role="menuitem">Détails</button>
+    <button class="item" data-act="delete" role="menuitem" style="color:var(--danger)">Supprimer</button>`;
+  m.classList.add("open");
+  const W = window.innerWidth, H = window.innerHeight, w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = Math.max(8, Math.min(x + 6, W - w - 8)) + "px";
+  m.style.top = Math.max(8, Math.min(y + 6, H - h - 8)) + "px";
+  m.querySelectorAll("[data-rel]").forEach((b) => (b.onclick = () => { closeMenu(); startLink(id, b.dataset.rel); }));
+  m.querySelector('[data-act="details"]').onclick = () => { closeMenu(); sel = { type: "room", id }; render(); openSheet(true); };
+  m.querySelector('[data-act="delete"]').onclick = () => { closeMenu(); sel = { type: "room", id }; deleteSelection(); };
+  m.querySelector("button").focus();
+}
+function closeMenu() { $("menu").classList.remove("open"); }
+document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#menu")) closeMenu(); }, true);
 function showView(id) {
   current = id;
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.view === id));
@@ -727,36 +809,125 @@ function download(name, text) {
 
 // ---------- souris et clavier ----------
 (function pointer() {
-  const svg = $("svg");
-  let drag = null;
+  // Souris, doigt et stylet : glisser une bulle la deplace ; un appui long sur une bulle tire un lien
+  // jusqu'a une autre ; glisser le fond deplace la vue ; deux doigts pincent pour zoomer ; double appui
+  // sur le fond ajoute une piece.
+  const svg = $("svg"), wire = $("wire");
+  const HOLD_MS = 400, SLOP = 8;
+  const pts = new Map();
+  let drag = null, hold = null, lastTap = null;
   const toWorld = (e) => { const b = svg.getBoundingClientRect(); return { x: (e.clientX - b.left - view.x) / view.k, y: (e.clientY - b.top - view.y) / view.k }; };
+  const local = (e) => { const b = svg.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; };
+  const roomAt = (e) => { const t = document.elementFromPoint(e.clientX, e.clientY); const g = t && t.closest && t.closest("#rooms .room"); return g ? g.dataset.id : null; };
+  const stopHold = () => { if (hold) { clearTimeout(hold); hold = null; } };
+  // Le trait d'un lien en cours suit la souris ou le doigt depuis la piece de depart.
+  function drawWire(e, from) {
+    const A = roomById(from); if (!A) return null;
+    const w = toWorld(e), over = roomAt(e), B = over && over !== from ? roomById(over) : null;
+    const rel = $("relation").value, color = rel === "avoid" ? "#c92a2a" : "var(--sel)";
+    const end = B ? edgePoints(A, B) : null;
+    wire.innerHTML = "";
+    const R = radius(A), d = Math.hypot(w.x - A.layout.x, w.y - A.layout.y) || 1;
+    const x1 = end ? end.x1 : A.layout.x + ((w.x - A.layout.x) / d) * R, y1 = end ? end.y1 : A.layout.y + ((w.y - A.layout.y) / d) * R;
+    const x2 = end ? end.x2 : w.x, y2 = end ? end.y2 : w.y;
+    el("circle", { cx: A.layout.x, cy: A.layout.y, r: R + 4, fill: "none", stroke: color, "stroke-width": 3 }, wire);
+    if (B) el("circle", { cx: B.layout.x, cy: B.layout.y, r: radius(B) + 4, fill: "none", stroke: color, "stroke-width": 3 }, wire);
+    el("line", { x1, y1, x2, y2, stroke: color, "stroke-width": 3, "stroke-dasharray": rel === "indirect" ? "7 6" : "", "stroke-linecap": "round" }, wire);
+    if (!B) el("circle", { cx: x2, cy: y2, r: 5, fill: color }, wire);
+    $("status").textContent = B ? `Lien ${RELATIONS[rel].name.toLowerCase()} : ${A.name} – ${B.name}` : `Lien depuis ${A.name} : vers une autre pièce`;
+    return B ? B.id : null;
+  }
+  svg.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    const id = roomAt(e);   // la cible peut etre le dessin entier (pointeur capture)
+    if (id && e.pointerType !== "touch") { stopHold(); drag = null; openMenu(id, e.clientX, e.clientY); }
+  });
   svg.addEventListener("pointerdown", (e) => {
-    const g = e.target.closest(".room"), lk = e.target.closest(".link");
     svg.setPointerCapture(e.pointerId);
+    pts.set(e.pointerId, local(e));
+    if (pts.size === 2) {
+      // Deux doigts : pincer pour zoomer, ce qui annule le reste.
+      stopHold(); wire.innerHTML = "";
+      if (drag && drag.type === "room" && drag.moved) save();
+      const [p, q] = [...pts.values()];
+      drag = { type: "pinch", d0: Math.hypot(q.x - p.x, q.y - p.y) || 1, k0: view.k, m0: { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }, v0: { x: view.x, y: view.y } };
+      return;
+    }
+    if (pts.size > 2) return;
+    const g = e.target.closest(".room"), lk = e.target.closest(".link");
     if (g) {
       const id = g.dataset.id;
-      if (linkMode) { if (!linkFrom) { linkFrom = id; renderDiagram(); } else { const f = linkFrom; linkFrom = null; connect(f, id); } return; }
+      if (linkMode) { if (!linkFrom) { linkFrom = id; renderDiagram(); } else if (linkFrom !== id) { const f = linkFrom; linkFrom = null; $("wire").innerHTML = ""; connect(f, id); } return; }
+      if (e.button === 2) return;
       if (e.shiftKey && sel && sel.type === "room" && sel.id !== id) { connect(sel.id, id); return; }
       const r = roomById(id), w = toWorld(e);
-      drag = { type: "room", r, dx: w.x - r.layout.x, dy: w.y - r.layout.y, moved: false };
+      drag = { type: "room", r, dx: w.x - r.layout.x, dy: w.y - r.layout.y, sx: e.clientX, sy: e.clientY, moved: false };
+      // Appui long au doigt ou au stylet : le menu de la piece (a la souris, c'est le clic droit).
+      if (e.pointerType !== "mouse") hold = setTimeout(() => {
+        hold = null;
+        if (drag && drag.type === "room" && !drag.moved) {
+          drag = null;
+          if (navigator.vibrate) try { navigator.vibrate(15); } catch (err) { /* refuse */ }
+          openMenu(id, e.clientX, e.clientY);
+        }
+      }, HOLD_MS);
       if (!(sel && sel.type === "room" && sel.id === id)) { sel = { type: "room", id }; render(); }
+    } else if (linkMode && linkFrom) {
+      // Un lien en cours : glisser depuis le fond jusqu'a la piece visee, ou toucher le fond pour annuler.
+      drag = { type: "wire", from: linkFrom, to: null, sx: e.clientX, sy: e.clientY, moved: false };
     } else if (lk) {
-      sel = { type: "link", i: +lk.dataset.i }; render();
+      sel = { type: "link", i: +lk.dataset.i }; render(); openSheet(true);
     } else {
       drag = { type: "pan", sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y, moved: false };
     }
   });
   svg.addEventListener("pointermove", (e) => {
+    if (pts.has(e.pointerId)) pts.set(e.pointerId, local(e));
+    if (!drag) { if (linkMode && linkFrom && e.pointerType === "mouse") drawWire(e, linkFrom); return; }
+    if (drag.type === "pinch") {
+      if (pts.size < 2) return;
+      const [p, q] = [...pts.values()], d = Math.hypot(q.x - p.x, q.y - p.y) || 1, m = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+      const k = Math.min(4, Math.max(0.2, (drag.k0 * d) / drag.d0));
+      const wx = (drag.m0.x - drag.v0.x) / drag.k0, wy = (drag.m0.y - drag.v0.y) / drag.k0;
+      view = { k, x: m.x - wx * k, y: m.y - wy * k }; applyView();
+    } else if (drag.type === "wire") {
+      drag.moved = drag.moved || Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > SLOP;
+      drag.to = drawWire(e, drag.from);
+    } else if (drag.type === "room") {
+      if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < SLOP) return;
+      stopHold();
+      const w = toWorld(e); drag.r.layout = { x: w.x - drag.dx, y: w.y - drag.dy }; drag.moved = true; renderDiagram();
+    } else {
+      view.x = drag.vx + e.clientX - drag.sx; view.y = drag.vy + e.clientY - drag.sy;
+      drag.moved = drag.moved || Math.abs(e.clientX - drag.sx) + Math.abs(e.clientY - drag.sy) > SLOP; applyView();
+    }
+  });
+  function end(e) {
+    pts.delete(e.pointerId);
+    stopHold();
     if (!drag) return;
-    if (drag.type === "room") { const w = toWorld(e); drag.r.layout = { x: w.x - drag.dx, y: w.y - drag.dy }; drag.moved = true; renderDiagram(); }
-    else { view.x = drag.vx + e.clientX - drag.sx; view.y = drag.vy + e.clientY - drag.sy; drag.moved = drag.moved || Math.abs(e.clientX - drag.sx) + Math.abs(e.clientY - drag.sy) > 3; applyView(); }
-  });
-  svg.addEventListener("pointerup", () => {
-    if (drag && drag.type === "room" && drag.moved) save();
-    if (drag && drag.type === "pan" && !drag.moved && (sel || linkFrom)) { sel = null; linkFrom = null; render(); }
+    if (drag.type === "pinch") { if (!pts.size) drag = null; return; }
+    if (drag.type === "wire") {
+      wire.innerHTML = "";
+      const d = drag; drag = null;
+      if (e.type === "pointerup" && d.to) { linkFrom = null; connect(d.from, d.to); }
+      else if (!d.moved || linkOnce) setLinkMode(false);
+      return;
+    }
+    if (drag.type === "room" && drag.moved) save();
+    if (drag.type === "pan" && !drag.moved && e.type === "pointerup") {
+      // Double appui sur le fond : nouvelle piece.
+      const now = Date.now();
+      if (lastTap && now - lastTap.t < 350 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 25) {
+        lastTap = null; drag = null; const w = toWorld(e); addRoom(w.x, w.y); return;
+      }
+      lastTap = { t: now, x: e.clientX, y: e.clientY };
+      if (sel || linkFrom) { sel = null; linkFrom = null; render(); }
+    }
     drag = null;
-  });
-  svg.addEventListener("dblclick", (e) => { if (!e.target.closest(".room") && !e.target.closest(".link")) { const w = toWorld(e); addRoom(w.x, w.y); } });
+  }
+  svg.addEventListener("pointerup", end);
+  svg.addEventListener("pointercancel", end);
   svg.addEventListener("wheel", (e) => {
     e.preventDefault();
     const b = svg.getBoundingClientRect(), mx = e.clientX - b.left, my = e.clientY - b.top;
@@ -767,7 +938,8 @@ function download(name, text) {
 document.addEventListener("keydown", (e) => {
   if (e.target.closest("input, textarea, select") || $("jsonDlg").open) return;
   if (e.key === "Delete" || e.key === "Backspace") { deleteSelection(); e.preventDefault(); }
-  else if (e.key === "Escape") { sel = null; setLinkMode(false); render(); }
+  else if (e.key === "Escape") { closeMenu(); openSheet(false); sel = null; setLinkMode(false); render(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { undoLast(); e.preventDefault(); }
   else if (e.key.toLowerCase() === "l") setLinkMode(!linkMode);
   else if (e.key.toLowerCase() === "n") addRoom();
 });
@@ -799,6 +971,9 @@ $("bAdd").onclick = () => addRoom();
 $("bLink").onclick = () => setLinkMode(!linkMode);
 $("bArrange").onclick = () => { arrange(false); renderDiagram(); fitView(); save(); };
 $("bFit").onclick = () => fitView();
+$("bProject").onclick = () => { sel = null; render(); openSheet(true); };
+$("toastUndo").onclick = () => undoLast();
+$("sheetX").onclick = () => { openSheet(false); sel = null; render(); };
 $("bPrint").onclick = () => window.print();
 document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => showView(b.dataset.view)));
 window.addEventListener("resize", () => applyView());
