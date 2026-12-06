@@ -145,6 +145,49 @@
         }
       }
     },
+    "plans": {
+      "type": "array",
+      "description": "Schematic plans saved from the editor, one per floor: computed from the diagram, without AI, to see the size of the building and how its rooms meet. Metres, x along the street, y from the street toward the back.",
+      "items": {
+        "type": "object",
+        "required": ["rooms"],
+        "properties": {
+          "level": { "type": ["string", "null"], "description": "id of the floor, null without floors." },
+          "variant": { "type": "integer", "minimum": 0 },
+          "creativity": { "type": "number", "minimum": 0, "maximum": 100, "description": "0 = rectangles, up to 50 = stepped facades, past 50 = bent into arcs." },
+          "date": { "type": "string" },
+          "width": { "type": "number" },
+          "depth": { "type": "number" },
+          "rooms": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["name", "outline"],
+              "properties": {
+                "room": { "type": ["string", "null"], "description": "id of the room; null for the circulation or an empty shaft." },
+                "name": { "type": "string" },
+                "zone": { "type": ["string", "null"] },
+                "area": { "type": "number", "description": "Area drawn, m2." },
+                "outline": { "type": "array", "description": "Closed polyline, its points in order.", "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 } }
+              }
+            }
+          },
+          "doors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": { "enum": ["door", "opening", "entrance"] },
+                "at": { "type": "array", "items": { "type": "number" } },
+                "width": { "type": "number" },
+                "lines": { "type": "array", "description": "Polylines of the symbol (leaf and swing, or jambs).", "items": { "type": "array", "items": { "type": "array", "items": { "type": "number" } } } }
+              }
+            }
+          },
+          "links": { "type": "object", "properties": { "required": { "type": "integer" }, "kept": { "type": "integer" } } }
+        }
+      }
+    },
     "links": {
       "type": "array",
       "items": {
