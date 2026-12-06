@@ -185,6 +185,7 @@ dialog textarea { height: 50vh; font-family: Consolas, monospace; font-size: 12p
       </select>
       <button id="bArrange" title="Disposer les bulles selon les liens et l'intimité">Disposer</button>
       <button id="bFit" title="Tout voir">Cadrer</button>
+      <button id="bUndo" title="Annuler la dernière action (Ctrl+Z), jusqu'à 20" disabled>↶ Annuler</button>
     </div>
     <button id="bFile" title="Nouveau, exemple, ouvrir, enregistrer, JSON">Fichier ▾</button>
     <input id="file" type="file" accept=".json,application/json" hidden>
@@ -3788,8 +3789,16 @@ function problems() {
   if (buildingRooms().length && !buildingRooms().some((r) => r.isEntrance)) out.push({ text: "Aucune pièce n'est marquée comme entrée." });
   return out.concat(siteProblems());
 }
+// Undo: the programme as it was before each of the last 20 changes (every change is saved, so the
+// previous saved state is what one change takes back).
+const HISTORY_MAX = 20;
+let undoStack = [], lastSaved = null;
 function save() {
-  try { localStorage.setItem(STORE, JSON.stringify(doc)); } catch (e) { /* storage refused: nothing */ }
+  const json = JSON.stringify(doc);
+  if (lastSaved !== null && json !== lastSaved) { undoStack.push(lastSaved); if (undoStack.length > HISTORY_MAX) undoStack.shift(); }
+  lastSaved = json;
+  const bu = document.getElementById("bUndo"); if (bu) { bu.disabled = !undoStack.length; bu.title = `Annuler la dernière action (Ctrl+Z) : ${undoStack.length} sur ${HISTORY_MAX} au plus`; }
+  try { localStorage.setItem(STORE, json); } catch (e) { /* storage refused: nothing */ }
   // In the palette (WebView2), the plug-in gets the programme at each change.
   if (window.chrome && window.chrome.webview) window.chrome.webview.postMessage({ type: "programme", programme: doc });
 }
@@ -4373,7 +4382,7 @@ function useTemplate(id) {
   curLevel = entry ? entry.level : "*";
   win = null; if ($("newDlg").open) $("newDlg").close();
   load(p, false);
-  typicalModels(); render(); fitView(); save();
+  const mid = undoStack.length; typicalModels(); render(); fitView(); save(); undoStack.splice(mid, 1);   // one change to undo, not two
   showView("diagram");
   toast(`Modèle « ${tr(t.name)} »`);
   if (!undo) $("toastUndo").hidden = true;
@@ -4678,18 +4687,29 @@ function modelPanel(s, m) {
   s.innerHTML = `<label>Nom</label><input data-k="name" value="${esc(m.name)}">
     <label>Pièces (${rooms.length})</label><p class="hint">${rooms.map((x) => `${esc(x.name)} ${fmt(x.area)} m²`).join(" · ") || "Aucune."} Total ${fmt(tot)} m².</p>
     <p class="hint">Glisser une pièce dans la bulle pour l'ajouter, hors de la bulle pour la retirer ; ses liens se tracent comme les autres. Le plan ajuste les pièces à la superficie de chaque logement et les dispose de la même façon dans tous.</p>
-    <button id="modelAdd">+ Pièce dans le modèle</button>
+    <div class="row"><button id="modelAdd">+ Pièce dans le modèle</button><button id="modelDup">Dupliquer le modèle</button></div>
     <label>Logements reliés (${users.length})</label><p class="hint">${users.map((u) => esc(u.name) + (u.count > 1 ? " ×" + u.count : "") + ` (${fmt(u.area)} m²)`).join(" · ") || "Aucun : appui long sur le modèle, puis glisser jusqu'à un logement."}</p>
     <label>Taille de la bulle</label><input data-k="size" type="range" min="100" max="500" step="10" value="${esc(m.size || 170)}">`;
   s.querySelector('[data-k="name"]').addEventListener("change", (e) => { m.name = e.target.value || m.name; changed(false); });
   s.querySelector('[data-k="size"]').addEventListener("input", (e) => { m.size = +e.target.value; renderDiagram(); });
   s.querySelector('[data-k="size"]').addEventListener("change", () => save());
+  $("modelDup").onclick = () => { const c = duplicateModel(m); win = { type: "room", id: c.id }; sel = { type: "room", id: c.id }; changed(); toast(`${c.name} : relié à aucun logement`); };
   $("modelAdd").onclick = () => {
     const a = Math.random() * Math.PI * 2, R = (m.size || 170) * 0.55;
     const r = { id: uniqueId("piece"), name: "Nouvelle pièce", area: 8, inModel: m.id, layout: { x: m.layout.x + Math.cos(a) * R, y: m.layout.y + Math.sin(a) * R } };
     const u = modelUsers(m)[0]; if (u && u.zone) r.zone = u.zone;
     doc.rooms.push(r); win = { type: "room", id: r.id }; sel = { type: "room", id: r.id }; changed();
   };
+}
+// A copy of a model of dwelling, beside it: its rooms and their links, linked to no dwelling yet.
+function duplicateModel(m) {
+  const dx = 2 * (m.size || 170) + 60;
+  const c = { ...clone(m), id: uniqueId("copie " + m.name), name: "Copie de " + m.name, layout: { x: m.layout.x + dx, y: m.layout.y } };
+  doc.rooms.push(c);
+  const ids = new Map();
+  for (const r of modelRooms(m)) { const n = { ...clone(r), id: uniqueId(r.name + " " + c.name), inModel: c.id, layout: { x: r.layout.x + dx, y: r.layout.y } }; ids.set(r.id, n.id); doc.rooms.push(n); }
+  for (const l of [...doc.links]) if (ids.has(l.a) && ids.has(l.b)) doc.links.push({ ...clone(l), a: ids.get(l.a), b: ids.get(l.b) });
+  return c;
 }
 // Takes the stairs and elevators out of the rooms or links that are gone.
 function dropHost(gone) {
@@ -5112,7 +5132,7 @@ function planJoinBlind(cells, blind) {
       if (e - s < 0.05) continue;
       const r = along ? { x: s, y: b.y, w: e - s, h: b.h } : { x: b.x, y: s, w: b.w, h: e - s };
       // A room grows by a third at most; past that the piece goes to the largest room beside it.
-      const a = r.w * r.h, keyOf = (o) => o.key.split("-x")[0], over = (o) => (grown.get(keyOf(o)) || 0) + a > (o.room.area || 1) / 3;
+      const a = r.w * r.h, keyOf = (o) => (o.key.match(/^.*?#\d+/) || [o.key.split("-x")[0]])[0], over = (o) => (grown.get(keyOf(o)) || 0) + a > (o.room.area || 1) / 3;
       const o = over(n.o) ? [...nb].sort((p, q) => (q.o.room.area || 0) - (p.o.room.area || 0))[0].o : n.o;
       grown.set(keyOf(o), (grown.get(keyOf(o)) || 0) + a);
       cells.push({ ...o, key: o.key + "-x" + cells.length, ext: true, poly: rectPoly(r.x, r.y, r.w, r.h) });
@@ -5776,7 +5796,10 @@ function planDoors(cells) {
   // The parts of one room (a hub room around a core, a corridor in several cells, a space joined to
   // its room) open all along. Nothing else: a door is a link of the diagram, never added by the plan
   // to make it work (a room left without one is listed under the plan, for the diagram to be fixed).
-  for (const parts of byRoom.values()) for (const a of parts) for (const b of parts) if (a !== b && !a.room.vertical) { const seg = planShared(a.poly, b.poly); if (seg) add(a, b, "opening", seg, true); }
+  // Only the parts of one and the same room: two dwellings of one bubble (count 2) are two rooms,
+  // with a wall between them (each part knows its own by its key, room#k).
+  const own = (c) => (c.key.match(/^.*?#\d+/) || [c.key])[0];
+  for (const parts of byRoom.values()) for (const a of parts) for (const b of parts) if (a !== b && !a.room.vertical && ((a.room.count || 1) <= 1 || own(a) === own(b))) { const seg = planShared(a.poly, b.poly); if (seg) add(a, b, "opening", seg, true); }
   // The entrance: a door on its facade nearest the street.
   // Only on the floor of the entrance of the diagram: no door to the outside from an upper floor.
   const entry = rooms.find((x) => x.room && x.room.isEntrance && !x.room.vertical && !x.ext);
@@ -6350,7 +6373,9 @@ function planSvgText(B, opts = {}) {
       const w = Math.min(b.x1 - b.x0, b.y1 - b.y0 + 2);
       const px = (cx - bx.x0) * sc + X0, py = Y(cy, bx);
       const fs = Math.max(8, Math.min(13, w * sc * 0.16));
-      const words = String(r.name).split(" "), lines = [];
+      // Two dwellings or more of one bubble: each numbered, so they read as distinct (Logement 4½ n° 2).
+      const k = r.room && !r.detail && (r.room.count || 1) > 1 ? +((r.key.match(/#(\d+)/) || [, -1])[1]) : -1;
+      const words = (String(r.name) + (k >= 0 ? ` n° ${k + 1}` : "")).split(" "), lines = [];
       let cur = "";
       for (const wd of words) { if (cur && (cur + " " + wd).length * fs * 0.55 > (b.x1 - b.x0) * sc * 0.85) { lines.push(cur); cur = wd; } else cur = cur ? cur + " " + wd : wd; }
       lines.push(cur);
@@ -6514,12 +6539,17 @@ function deleteSelection() {
   toast(what);
 }
 function toast(text) {
-  $("toastText").textContent = text; $("toastUndo").hidden = !undo; $("toast").classList.add("open");
+  $("toastText").textContent = text; $("toastUndo").hidden = !undoStack.length; $("toast").classList.add("open");
   clearTimeout(toastTimer); toastTimer = setTimeout(() => $("toast").classList.remove("open"), 6000);
 }
 function undoLast() {
-  if (!undo) return;
-  doc = undo; undo = null; sel = null; $("toast").classList.remove("open"); changed();
+  if (!undoStack.length) return;
+  const prev = undoStack.pop();
+  lastSaved = null;   // the state taken back is not itself a change to undo
+  doc = normalize(JSON.parse(prev)); undo = null; sel = null; win = null; $("toast").classList.remove("open");
+  if (curLevel !== "*" && !levelById(curLevel)) curLevel = firstLevel() || "*";
+  changed(); lastSaved = JSON.stringify(doc);
+  const bu = $("bUndo"); bu.disabled = !undoStack.length;
 }
 function setLinkMode(on) { linkMode = on; linkFrom = null; linkOnce = false; $("bLink").classList.toggle("on", on); $("wire").innerHTML = ""; renderDiagram(); }
 function startLink(id, rel) {
@@ -6790,6 +6820,7 @@ $("planDxfB").onclick = () => planExport("dxf");
 $("bArrange").onclick = () => { arrange(false, visibleRooms().filter((r) => !isModelItem(r))); renderDiagram(); fitView(); save(); };
 $("bFit").onclick = () => fitView();
 $("toastUndo").onclick = () => undoLast();
+$("bUndo").onclick = () => undoLast();
 // Menus Fichier and + Piece, under their button.
 function closeMenus() { document.querySelectorAll(".menu").forEach((m) => m.classList.remove("open")); }
 function openMenu(m, button) {
