@@ -4572,6 +4572,11 @@ function linkPanel(s, l) {
 const PLAN_TRIES = 24;
 const PLAN_FORMS = { auto: "Auto", bar: "Barre", l: "En L", t: "En T", u: "En U", court: "Cour", split: "Éclaté", fluid: "Fluide" };
 let planVariant = 0;
+// The cuts already shown, by form, shape and diagram: Autre variante never shows the same plan again
+// while a different one can be found.
+const planSeen = new Map();
+function planSig(plans) { return plans.map((P, i) => i + ":" + P.cells.filter((c) => c.room && !c.shaft && !c.ext).map((c) => c.room.id + "@" + polyCentroid(c.poly).map((v) => Math.round(v)).join(",")).sort().join(";")); }
+function planDiagramKey() { return JSON.stringify([doc.rooms.map((r) => [r.id, r.area, r.level, r.count]), (doc.links || []).length, doc.site, doc.project && doc.project.type]); }
 let planCreativity = 0;          // 0 to 100
 // Satisfaction (0 to 100) sets what the next variant changes: below a third, the shape of the building
 // (the form and the angles of its wings, planShape); to two thirds, the arrangement of the rooms in the
@@ -5795,19 +5800,26 @@ function planAttempt() {
   frame.vsize = new Map(frame.core ? frame.core.slots.map((sl) => [sl.r.id, [sl.x1 - sl.x0, frame.core.cd]]) : []);
   const make = { bar: planBar, fluid: planFluid, court: planRing, u: planRing }[form] || planWings;
   let best = null;
+  const seenKey = `${form}:${planShape}:${planDiagramKey()}`, seen = planSeen.get(seenKey) || planSeen.set(seenKey, new Set()).get(seenKey);
   const tries = form === "fluid" ? 6 : PLAN_TRIES, bestKey = `${form}:${planShape}:${planVariant}:${planRound}`;
   // A tweak starts from the cut kept for its variant, its rooms nudged a little.
-  const list = planTweak && planBestT.has(bestKey) ? [planBestT.get(bestKey)] : [...Array(tries).keys()];
-  for (const t of list) {
+  // A tweak tries a few swaps of two rooms in that cut, the first one not shown yet kept.
+  const list = planTweak && planBestT.has(bestKey) ? [...Array(8).keys()].map((k) => [planBestT.get(bestKey), k]) : [...Array(tries).keys()].map((t) => [t, 0]);
+  for (const [t, k] of list) {
     const rnd = planRandom(planVariant * 7919 + t * 104729 + planRound * 15485863 + 17);
     const jitter = t === 0 && planVariant === 0 && planRound === 0 ? 0 : 0.12 + 0.25 * rnd();
-    planTweakRnd = planTweak ? planRandom(planTweak * 2654435761 + t * 97 + planRound * 389 + 5) : null;
+    planTweakRnd = planTweak ? planRandom(planTweak * 2654435761 + t * 97 + planRound * 389 + k * 7349 + 5) : null;
     const plans = floors.map((F) => ({ lv: F.lv, cells: planNameCirculation(make(F, frame, rnd, jitter), F) }));
     planTweakRnd = null;
     const sc = plans.map((P) => planScore(P.cells)), total = sc.reduce((a, s) => a + s.score, 0);
-    if (!best || total > best.total) best = { plans, sc, total, t };
+    // Another variant is another plan: a cut already shown in this shape is kept only if no new one is found.
+    // Counted floor by floor: the cut that changes the most floors, then the one that keeps the most links.
+    const sig = planSig(plans), shown = planVariant > 0 || planTweak ? sig.filter((g) => seen.has(g)).length : 0;
+    if (!best || shown < best.shown || (shown === best.shown && !planTweak && total > best.total)) best = { plans, sc, total, t, sig, shown };
+    if (planTweak && !shown) break;
   }
   if (!planTweak) planBestT.set(bestKey, best.t);
+  best.sig.forEach((g) => seen.add(g));
   // The floors stacked: each moved so its first stair or elevator sits where it is on the floor below.
   let ref = null;
   for (const P of best.plans) {
@@ -5863,7 +5875,7 @@ function planAttempt() {
       if (st.length >= 2 && far < need - 0.05) P.issues.push(`Escaliers d'issue à ${fmt(far)} m l'un de l'autre, min. ${fmt(need)} m (CNB 3.4.2.3) : ${P.lv.name}`);
     }
   });
-  return { frame, form, plans: best.plans };
+  return { frame, form, plans: best.plans, same: (planVariant > 0 || planTweak > 0) && best.shown === best.sig.length };
 }
 // Door and opening symbols, in plan metres: the gap in the wall and the lines of the symbol.
 function planDoorLines(d) {
@@ -6012,7 +6024,7 @@ function renderPlan() {
   $("planBox").innerHTML = planSvgText(B);
   const req = B.shown.reduce((a, P) => a + P.req, 0), ok = B.shown.reduce((a, P) => a + P.reqOk, 0);
   const saved = (doc.plans || []).find((p) => B.shown.some((P) => P.lv.id === p.level));
-  $("planInfo").textContent = [B.formNote || (planForm === "auto" ? `Forme : ${PLAN_FORMS[B.form]}` : null), `Variante ${planVariant + 1}${planTweak ? "." + planTweak : ""}`, req ? `liens obligatoires respectés : ${ok} sur ${req}` : null,
+  $("planInfo").textContent = [B.formNote || (planForm === "auto" ? `Forme : ${PLAN_FORMS[B.form]}` : null), `Variante ${planVariant + 1}${planTweak ? "." + planTweak : ""}`, B.same ? (planTweak ? "aucun autre échange de pièces : baisser Satisfaction pour réorganiser les pièces" : planSatisfaction < 34 ? "aucune autre forme trouvée" : "aucune autre disposition dans cette forme : baisser Satisfaction pour changer la forme") : null, req ? `liens obligatoires respectés : ${ok} sur ${req}` : null,
     saved ? `plan enregistré le ${saved.date} (variante ${saved.variant + 1})` : null,
     B.grown && B.grown.length ? `agrandies aux minimums : ${B.grown.join(", ")}` : null].filter(Boolean).join(" · ");
   const issues = B.plans.flatMap((P) => P.issues);
