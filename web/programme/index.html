@@ -3617,6 +3617,8 @@ function modelOf(u) { const m = u && u.model ? roomById(u.model) : null; return 
 // The kind of a room of a dwelling, from its name: where the plan puts it.
 function suiteKind(r) {
   const n = String(r.name);
+  if (r.circulation || /passage|corridor|couloir|d[ée]gagement/i.test(n)) return "passage";
+  if (r.exterior || /balcon|terrasse|loggia|patio/i.test(n)) return "outdoor";
   return /cuisine|kitchen|cuisinette/i.test(n) ? "kitchen" : /bain|salle d'eau|toilette|wc|bath|powder/i.test(n) ? "bath" : /rangement|walk|garde-robe|placard|storage|closet|buanderie|laundry|lavage/i.test(n) ? "storage"
     : /entr[ée]e|vestibule|hall|foyer/i.test(n) ? "entry" : /chambre|bedroom|dortoir/i.test(n) ? "bedroom" : "living";
 }
@@ -3627,14 +3629,20 @@ function createModel(u, o = {}) {
   const m = { id: uniqueId(name), name, isModel: true, size: 175, area: 0, layout: { x, y } };
   doc.rooms.push(m);
   const list = suiteDefault(o.area ? { ...u, area: o.area } : u), ids = [];
+  if (o.outdoor) list.push({ name: o.outdoor.name, kind: "outdoor", area: o.outdoor.area, zone: o.outdoor.zone });
   list.forEach((x0, i) => { const a = (i / list.length) * Math.PI * 2 - Math.PI / 2, r = { id: uniqueId(x0.name + " " + u.name), name: x0.name, area: x0.area, inModel: m.id, layout: { x: x + Math.cos(a) * 105, y: y + Math.sin(a) * 105 } };
-    if (u.zone) r.zone = u.zone; doc.rooms.push(r); ids.push([x0.kind, r.id]); });
-  const of = (k) => ids.filter((x) => x[0] === k).map((x) => x[1]), liv = of("living")[0], ent = of("entry")[0];
-  const link = (a, b, relation) => { if (a && b && a !== b) doc.links.push({ a, b, relation }); };
-  link(ent, liv, "required"); for (const k of of("kitchen")) link(k, liv, "required");
-  for (const b of of("bedroom")) link(b, liv, "required");
-  for (const b of of("bath")) link(b, ent || liv, "wanted");
+    if (x0.kind === "passage") { r.circulation = true; r.area = 0; }
+    if (x0.kind === "outdoor") { r.exterior = true; if (x0.zone) r.zone = x0.zone; } else if (u.zone) r.zone = u.zone;
+    doc.rooms.push(r); ids.push([x0.kind, r.id]); });
+  const of = (k) => ids.filter((x) => x[0] === k).map((x) => x[1]), liv = of("living")[0], ent = of("entry")[0], pas = of("passage")[0];
+  const link = (a, b, relation, kind) => { if (a && b && a !== b) doc.links.push(kind ? { a, b, relation, kind } : { a, b, relation }); };
+  // The entrance opens on the living room and on the passage; the bedrooms and the bathroom on the
+  // passage when there is one; the balcony on the living room.
+  link(ent, liv, "required"); link(pas, ent, "required", "opening"); for (const k of of("kitchen")) link(k, liv, "required");
+  for (const b of of("bedroom")) link(b, pas || liv, "required", "door");
+  for (const b of of("bath")) link(b, pas || ent || liv, "required", "door");
   for (const b of of("storage")) link(b, ent || liv, "wanted");
+  for (const b of of("outdoor")) link(b, liv, "required", "opening");
   u.model = m.id;
   return m;
 }
@@ -3652,7 +3660,13 @@ function typicalModels() {
   const cols = types.length > 2 ? 2 : 1;
   types.forEach((t, i) => {
     const of = units.filter((u) => unitType(u) === t), area = Math.round(of.reduce((a, u) => a + u.area, 0) / of.length);
-    const m = createModel(of[0], { name: t === "studio" ? "Modèle studio" : "Modèle " + t, area, x: x0 + (i % cols) * 420, y: y0 + Math.floor(i / cols) * 420 });
+    // The balconies of those dwellings go into the model: one balcony per dwelling, on its living room.
+    const ids = new Set(of.map((u) => u.id));
+    const outs = doc.rooms.filter((r) => r.exterior && !isModelItem(r) && r.zone !== "outdoor" && r.zone !== "parking" && doc.links.some((l) => (l.a === r.id && ids.has(l.b)) || (l.b === r.id && ids.has(l.a))));
+    const outdoor = outs.length ? { name: outs[0].name, area: Math.round(outs.reduce((a, r) => a + r.area, 0) / outs.length), zone: outs[0].zone } : null;
+    const gone = new Set(outs.map((r) => r.id));
+    doc.rooms = doc.rooms.filter((r) => !gone.has(r.id)); doc.links = doc.links.filter((l) => !gone.has(l.a) && !gone.has(l.b));
+    const m = createModel(of[0], { name: t === "studio" ? "Modèle studio" : "Modèle " + t, area, outdoor, x: x0 + (i % cols) * 420, y: y0 + Math.floor(i / cols) * 420 });
     for (const u of of) u.model = m.id;
   });
 }
@@ -4087,7 +4101,7 @@ function drawRoom(g, r) {
     el("rect", { x: -w, y: -h, width: 2 * w, height: 2 * h, rx: h, fill: "#e9ecef", "fill-opacity": 0.95, "stroke-dasharray": "6 4", ...strokeAttrs, stroke: selected || from ? "var(--sel)" : "#868e96", "stroke-width": selected || from ? 4 : 1.4 }, grp);
     const size = Math.max(10, Math.min(13, h / 2));
     const t = el("text", { "text-anchor": "middle", "font-size": size, "font-weight": 600, fill: "#111", y: -1 }, grp); t.textContent = r.name;
-    const u = el("text", { "text-anchor": "middle", "font-size": size - 2, fill: "#495057", y: size + 1 }, grp); u.textContent = "≈ " + fmt(circEstimate(r)) + " m² · plan";
+    const u = el("text", { "text-anchor": "middle", "font-size": size - 2, fill: "#495057", y: size + 1 }, grp); u.textContent = r.inModel ? "selon le plan" : "≈ " + fmt(circEstimate(r)) + " m² · plan";
     return;
   }
   if (r.vertical) {
@@ -5792,6 +5806,7 @@ function planScore(cells) {
   // with nothing built beyond it, for the outdoor space to open on (planBalconies).
   const outdoor = new Set(doc.rooms.filter((r) => r.exterior).map((r) => r.id));
   const needs = new Set(links.filter((l) => l.relation !== "avoid" && (outdoor.has(l.a) !== outdoor.has(l.b))).map((l) => (outdoor.has(l.a) ? l.b : l.a)));
+  for (const u of doc.rooms) if (u.unit && modelOf(u) && modelRooms(modelOf(u)).some((x) => x.exterior)) needs.add(u.id);
   for (const [id, list] of byRoom) if (needs.has(id) && !list[0].room.exterior) {
     const parts = list;
     const keys = new Set(parts.map((c) => c.key.replace(/(-[nxb]\d*)+$/, "")));
@@ -5862,11 +5877,14 @@ function planBalconies(B) {
       const x0 = Math.min(e.x0, ...pts.map((p) => p[0])), x1 = Math.max(e.x1, ...pts.map((p) => p[0])), y0 = Math.min(e.y0, ...pts.map((p) => p[1])), y1 = Math.max(e.y1, ...pts.map((p) => p[1]));
       return x1 - x0 <= lim.w + 0.01 && y1 - y0 <= lim.d + 0.01 && y0 >= U.y0 - (lim.d - (U.y1 - U.y0)) - 0.01; };
     // The yard and the outdoor parking belong to the site (its plan comes later), not to a floor.
-    const outs = doc.rooms.filter((r) => onLevel(r, lvId) && outsideFootprint(r, P.lv) && r.zone !== "outdoor" && r.zone !== "parking");
+    const outs = doc.rooms.filter((r) => onLevel(r, lvId) && outsideFootprint(r, P.lv) && r.zone !== "outdoor" && r.zone !== "parking")
+      .map((r) => ({ r, n: r.count || 1, key: r.id, mates: links.filter((l) => l.relation !== "avoid" && (l.a === r.id || l.b === r.id)).map((l) => (l.a === r.id ? l.b : l.a)) }));
+    // The outdoor spaces of a model of dwelling: one for each dwelling of that model on the floor.
+    for (const u of buildingRooms().filter((x) => x.unit && onLevel(x, lvId) && modelOf(x)))
+      for (const r of modelRooms(modelOf(u)).filter((x) => x.exterior && x.zone !== "parking")) outs.push({ r, n: u.count || 1, key: r.id + "-" + u.id, mates: [u.id] });
     const courts = P.cells.filter((c) => c.court), onRoof = (pt) => courts.some((c) => pointInPoly(pt, c.poly));
-    for (const r of outs) {
-      const mates = links.filter((l) => l.relation !== "avoid" && (l.a === r.id || l.b === r.id)).map((l) => (l.a === r.id ? l.b : l.a));
-      for (let k = 0; k < (r.count || 1); k++) {
+    for (const { r, n, key, mates } of outs) {
+      for (let k = 0; k < n; k++) {
         // The room it opens on: the same dwelling (#k) when both are counted, else the first one found.
         const host = P.cells.filter((c) => c.room && !c.shaft && !c.court && !c.room.exterior && mates.includes(c.room.id));
         const own = host.filter((c) => c.key.startsWith(c.room.id + "#" + k));
@@ -5899,7 +5917,7 @@ function planBalconies(B) {
         }
         if (placed) { const e = ext[kind]; for (const [x, y] of placed) { e.x0 = Math.min(e.x0, x); e.x1 = Math.max(e.x1, x); e.y0 = Math.min(e.y0, y); e.y1 = Math.max(e.y1, y); } }
         if (!placed) { P.issues.push(big ? `${r.name} : aucun toit ni cour à côté de sa pièce pour la poser (${P.lv.name})` : `${r.name} : aucune façade libre dans l'aire constructible (${P.lv.name})`); continue; }
-        P.cells.push({ room: r, key: r.id + "#" + k, name: r.name, zone: r.zone, area, outdoor: true, onLot: kind === "lot", poly: placed });
+        P.cells.push({ room: r, key: key + "#" + k, name: r.name, zone: r.zone, area, outdoor: true, onLot: kind === "lot", poly: placed });
       }
     }
     if (outs.length) {
@@ -6170,7 +6188,7 @@ function suiteDefault(r) {
   const m = String(r.name).match(/(\d+)\s*(?:½|1\/2|\.5)/), studio = /studio|1½/i.test(r.name);
   const beds = studio ? 0 : m ? Math.max(1, +m[1] - 2) : 2;
   const list = studio ? [["Séjour et chambre", "living", 20], ["Cuisine", "kitchen", 7], ["Salle de bain", "bath", 5], ["Entrée", "entry", 3]]
-    : [["Séjour", "living", 18], ["Cuisine", "kitchen", 10], ["Chambre principale", "bedroom", 13], ...Array.from({ length: beds - 1 }, (_, i) => [beds > 2 ? `Chambre ${i + 2}` : "Chambre", "bedroom", 10]), ["Salle de bain", "bath", 6], ["Rangement", "storage", 3], ["Entrée", "entry", 4]];
+    : [["Séjour", "living", 18], ["Cuisine", "kitchen", 10], ["Chambre principale", "bedroom", 13], ...Array.from({ length: beds - 1 }, (_, i) => [beds > 2 ? `Chambre ${i + 2}` : "Chambre", "bedroom", 10]), ["Salle de bain", "bath", 6], ["Rangement", "storage", 3], ["Entrée", "entry", 4], ["Passage", "passage", 0]];
   const w = list.reduce((a, x) => a + x[2], 0), A = r.area || w;
   return list.map(([name, kind, a]) => ({ name, kind, area: Math.round((a * A) / w * 2) / 2 }));
 }
@@ -6211,7 +6229,14 @@ function planDetailCells(P) {
       let v = v0;
       rows.filter((r) => r.length).forEach((r, i, all) => { const v1r = i === all.length - 1 ? v1 : v + ((v1 - v0) * r.reduce((a, x) => a + x.area, 0)) / t; row(r, v, v1r); v = v1r; });
     };
-    band(order(wet), 0, vb); band(order(dry), vb, 1);
+    // A passage of the model runs between the two bands, at the width of a hallway, from the entrance
+    // to the bedrooms and the bathroom.
+    const pas = modelRooms(model).find((x) => x.circulation);
+    const depth = Math.hypot(D[0] - A[0], D[1] - A[1]), pw = pas && wet.length && dry.length ? Math.min(0.25, normMinWidth("hallway") / Math.max(depth, 0.1)) : 0;
+    const vw = vb * (1 - pw);
+    band(order(wet), 0, vw);
+    if (pw) { const poly = [at(0, vw), at(1, vw), at(1, vw + pw), at(0, vw + pw)]; out.push({ room: c.room, key: c.key + "-d" + out.length, name: pas.name, area: Math.abs(polyArea(poly)), detail: true, passage: true, poly }); }
+    band(order(dry), vw + pw, 1);
   }
   return out;
 }
@@ -6255,7 +6280,7 @@ function planSvgText(B, opts = {}) {
     }
     for (const r of P.cells) g.push(r.court
       ? `<polygon points="${pts(r.poly, X0, bx)}" fill="#d3f9d8" fill-opacity="0.6" stroke="none"/>`
-      : r.detail ? `<polygon points="${pts(r.poly, X0, bx)}" fill="none" stroke="${ink}" stroke-width="0.8" stroke-linejoin="round"/>`
+      : r.detail ? `<polygon points="${pts(r.poly, X0, bx)}" fill="${r.passage ? "#f1f3f5" : "none"}" stroke="${ink}" stroke-width="0.8" stroke-linejoin="round"/>`
       : r.outdoor ? `<polygon points="${pts(r.poly, X0, bx)}" fill="${planColor(r)}" fill-opacity="0.15" stroke="${ink}" stroke-width="1" stroke-dasharray="5 3" stroke-linejoin="round"/>`
       : `<polygon points="${pts(r.poly, X0, bx)}" fill="${r.shaft ? "#f1f3f5" : planColor(r)}" fill-opacity="${r.room && !r.room.circulation ? 0.35 : 0.5}" stroke="${ink}" stroke-width="2" stroke-linejoin="round"/>`);
     for (const d of P.doors) {
