@@ -98,10 +98,25 @@ public class ProgrammeWebTests
             Assert.Contains(rooms.Values, r => r.TryGetProperty("isEntrance", out _));
             foreach (var r in rooms.Values)
             {
-                Assert.True(r.GetProperty("area").GetDouble() > 0);
+                // A circulation bubble has no area: the plan sizes it.
+                if (r.TryGetProperty("circulation", out _)) Assert.False(r.TryGetProperty("area", out _), id + ": circulation with an area");
+                else Assert.True(r.GetProperty("area").GetDouble() > 0);
                 Assert.NotEmpty(r.GetProperty("name").GetProperty("en").GetString());
                 if (r.TryGetProperty("zone", out var z)) Assert.Contains(z.GetString(), zones);
                 if (!r.TryGetProperty("vertical", out _)) Assert.Contains(r.GetProperty("level").GetString(), levels);
+            }
+            // A stair or an elevator set in a room, or between two, on a floor: rooms of that floor.
+            foreach (var r in rooms.Values)
+            {
+                if (!r.TryGetProperty("host", out var host)) continue;
+                Assert.True(r.TryGetProperty("vertical", out _), id + ": host on a room that is not a stair or an elevator");
+                foreach (var h in host.EnumerateObject())
+                {
+                    Assert.Contains(h.Name, levels);
+                    var ids = h.Value.ValueKind == JsonValueKind.Array ? h.Value.EnumerateArray().Select(x => x.GetString()).ToList() : new List<string> { h.Value.GetString() };
+                    Assert.InRange(ids.Count, 1, 2);
+                    foreach (var x in ids) Assert.True(rooms.ContainsKey(x) && rooms[x].GetProperty("level").GetString() == h.Name, id + ": host " + x);
+                }
             }
             var pairs = new HashSet<string>();
             foreach (var l in p.GetProperty("links").EnumerateArray())

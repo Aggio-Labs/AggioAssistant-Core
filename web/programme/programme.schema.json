@@ -20,7 +20,7 @@
         "northAngle": { "type": "number", "description": "Angle of north in degrees, 0 = top of the screen, clockwise." },
         "streetSide": { "enum": ["north", "east", "south", "west"] },
         "views": { "type": "array", "items": { "enum": ["north", "east", "south", "west"] } },
-        "grossFactor": { "type": "number", "minimum": 1, "description": "Gross to net ratio (walls, circulation). E.g. 1.15." },
+        "grossFactor": { "type": "number", "minimum": 1, "description": "Gross to net ratio (walls, circulation), set by the type of building: about 1.10 single-family (open plans), 1.15 multiplex, 1.20 apartment tower, more for commercial." },
         "notes": { "type": "string" }
       }
     },
@@ -106,11 +106,13 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "name", "area"],
+        "required": ["id", "name"],
+        "if": { "not": { "required": ["circulation"], "properties": { "circulation": { "const": true } } } },
+        "then": { "required": ["area"] },
         "properties": {
           "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
           "name": { "type": "string" },
-          "area": { "type": "number", "exclusiveMinimum": 0, "description": "Target net area, m2." },
+          "area": { "type": "number", "exclusiveMinimum": 0, "description": "Target net area, m2; absent for a circulation." },
           "areaMin": { "type": "number" },
           "areaMax": { "type": "number" },
           "count": { "type": "integer", "minimum": 1, "default": 1 },
@@ -118,6 +120,12 @@
           "level": { "type": "string", "description": "id of a floor (ignored for a vertical circulation)." },
           "vertical": { "enum": ["stair", "elevator"], "description": "Vertical circulation (stair, elevator): one bubble on each floor it serves, at the same place, linked to rooms of any of these floors. Its area counts on each floor." },
           "levels": { "type": "array", "items": { "type": "string" }, "description": "ids of the floors a vertical circulation serves; all when absent. Ignored without vertical." },
+          "host": {
+            "type": "object",
+            "description": "Floor by floor, where a vertical circulation is set: in a room (its id) or between two rooms (two ids), on that floor. The plan opens it wide on that room or those rooms. A floor absent: a bubble of its own.",
+            "additionalProperties": { "oneOf": [{ "type": "string" }, { "type": "array", "items": { "type": "string" }, "minItems": 2, "maxItems": 2 }] }
+          },
+          "circulation": { "type": "boolean", "description": "Circulation (a passage, a common corridor): no area of its own, sized by the plan from the gross / net factor of its floor; rooms link to it as to a room." },
           "unit": { "type": "boolean", "description": "A dwelling: counted in the number of dwellings (multiplex, tower)." },
           "isEntrance": { "type": "boolean" },
           "exterior": { "type": "boolean", "description": "Outside the gross area: terrace, balcony, yard, garage, parking." },

@@ -840,7 +840,7 @@ const TEMPLATES = [
     },
     "type": "single-family",
     "streetSide": "south",
-    "grossFactor": 1.15
+    "grossFactor": 1.1
    },
    "site": {
     "frontage": 15,
@@ -996,13 +996,25 @@ const TEMPLATES = [
      "level": "ground"
     },
     {
+     "id": "passage",
+     "name": {
+      "en": "Passage",
+      "fr": "Passage"
+     },
+     "circulation": true,
+     "level": "ground"
+    },
+    {
      "id": "stair",
      "name": {
       "en": "Stair",
       "fr": "Escalier"
      },
      "area": 6,
-     "vertical": "stair"
+     "vertical": "stair",
+     "host": {
+      "basement": "family-room"
+     }
     },
     {
      "id": "family-room",
@@ -1091,21 +1103,34 @@ const TEMPLATES = [
      "kind": "door"
     },
     {
-     "a": "bedroom",
+     "a": "passage",
+     "b": "bedroom",
+     "relation": "required",
+     "kind": "door"
+    },
+    {
+     "a": "passage",
+     "b": "main-bedroom",
+     "relation": "required",
+     "kind": "door"
+    },
+    {
+     "a": "passage",
      "b": "bathroom",
-     "relation": "required"
+     "relation": "required",
+     "kind": "door"
+    },
+    {
+     "a": "passage",
+     "b": "living",
+     "relation": "wanted",
+     "kind": "opening"
     },
     {
      "a": "living",
      "b": "main-bedroom",
      "relation": "avoid",
      "kind": "acoustic"
-    },
-    {
-     "a": "stair",
-     "b": "family-room",
-     "relation": "required",
-     "kind": "opening"
     },
     {
      "a": "family-room",
@@ -1155,7 +1180,7 @@ const TEMPLATES = [
     },
     "type": "single-family",
     "streetSide": "south",
-    "grossFactor": 1.15
+    "grossFactor": 1.1
    },
    "site": {
     "frontage": 15,
@@ -1348,7 +1373,23 @@ const TEMPLATES = [
       "fr": "Escalier"
      },
      "area": 7,
-     "vertical": "stair"
+     "vertical": "stair",
+     "host": {
+      "ground": [
+       "entry",
+       "living"
+      ],
+      "upper": "upper-hall"
+     }
+    },
+    {
+     "id": "upper-hall",
+     "name": {
+      "en": "Upstairs hall",
+      "fr": "Passage de l'étage"
+     },
+     "circulation": true,
+     "level": "upper"
     },
     {
      "id": "main-bedroom",
@@ -1411,11 +1452,6 @@ const TEMPLATES = [
     },
     {
      "a": "entry",
-     "b": "stair",
-     "relation": "required"
-    },
-    {
-     "a": "entry",
      "b": "powder-room",
      "relation": "wanted",
      "kind": "door"
@@ -1460,19 +1496,22 @@ const TEMPLATES = [
      "kind": "acoustic"
     },
     {
-     "a": "stair",
+     "a": "upper-hall",
      "b": "main-bedroom",
-     "relation": "wanted"
+     "relation": "required",
+     "kind": "door"
     },
     {
-     "a": "stair",
+     "a": "upper-hall",
      "b": "bedroom",
-     "relation": "required"
+     "relation": "required",
+     "kind": "door"
     },
     {
-     "a": "stair",
+     "a": "upper-hall",
      "b": "bathroom",
-     "relation": "wanted"
+     "relation": "required",
+     "kind": "door"
     },
     {
      "a": "main-bedroom",
@@ -1489,7 +1528,7 @@ const TEMPLATES = [
     {
      "a": "bedroom",
      "b": "bathroom",
-     "relation": "required"
+     "relation": "wanted"
     }
    ]
   }
@@ -1960,7 +1999,7 @@ const TEMPLATES = [
       "en": "Landing",
       "fr": "Palier"
      },
-     "area": 8,
+     "circulation": true,
      "zone": "common",
      "level": "typical"
     },
@@ -2303,10 +2342,10 @@ const TEMPLATES = [
     {
      "id": "corridor",
      "name": {
-      "en": "Corridor",
-      "fr": "Corridor"
+      "en": "Common corridor",
+      "fr": "Corridor commun"
      },
-     "area": 70,
+     "circulation": true,
      "zone": "common",
      "level": "typical"
     },
@@ -2809,10 +2848,10 @@ const TEMPLATES = [
     {
      "id": "corridor",
      "name": {
-      "en": "Corridor",
-      "fr": "Corridor"
+      "en": "Common corridor",
+      "fr": "Corridor commun"
      },
-     "area": 90,
+     "circulation": true,
      "zone": "common",
      "level": "typical"
     },
@@ -3118,7 +3157,16 @@ function zones() { return doc.zones && doc.zones.length ? doc.zones : typeZones(
 function zoneOf(r) { return zones().find((z) => z.id === r.zone); }
 function colorOf(r) { const z = zoneOf(r); return z && z.color ? z.color : "#adb5bd"; }
 function roomById(id) { return doc.rooms.find((r) => r.id === id); }
-function radius(r) { return Math.max(16, Math.sqrt((r.area * (r.count || 1)) / Math.PI) * PX_PER_M); }
+function radius(r) { return Math.max(16, Math.sqrt((roomArea(r) * (r.count || 1)) / Math.PI) * PX_PER_M); }
+// A circulation bubble (a passage, a common corridor) has no area of its own: the plan sizes it. Its
+// estimate is the share of its floor's gross minus net area (grossFactor, set by the type of building).
+function roomArea(r) { return r.circulation ? circEstimate(r) : r.area; }
+function circEstimate(r) {
+  const lv = levelsOf(r)[0], f = doc.project.grossFactor || 1;
+  const on = doc.rooms.filter((x) => onLevel(x, lv));
+  const net = on.filter((x) => !x.exterior && !x.circulation).reduce((a, x) => a + x.area * (x.count || 1), 0);
+  return (net * (f - 1)) / Math.max(1, on.filter((x) => x.circulation).length);
+}
 
 // ---------- floors ----------
 // A room is on one floor (level). A vertical circulation (vertical: stair or elevator) is a bubble on
@@ -3145,7 +3193,7 @@ function visibleRooms() { return showAll() ? doc.rooms : doc.rooms.filter((r) =>
 function floorsOf(id) { const l = levelById(id); return l && l.count > 1 ? l.count : 1; }
 function floorsServed(r) { return levelsOf(r).reduce((n, id) => n + floorsOf(id), 0); }
 // Area of a room in the whole building: its count, times the floors it stands on.
-function areaOf(r) { return r.area * (r.count || 1) * (r.vertical ? Math.max(1, floorsServed(r)) : floorsOf(levelsOf(r)[0])); }
+function areaOf(r) { return r.circulation ? 0 : r.area * (r.count || 1) * (r.vertical ? Math.max(1, floorsServed(r)) : floorsOf(levelsOf(r)[0])); }
 function unitsOf(r) { return r.unit ? (r.count || 1) * floorsOf(levelsOf(r)[0]) : 0; }
 function levelLabel(l) { return l.name + (l.count > 1 ? " ×" + l.count : ""); }
 function setLevel(id) {
@@ -3199,7 +3247,8 @@ function normalize(d) {
   out.levels = Array.isArray(out.levels) ? out.levels : [];
   for (const r of out.rooms) {
     if (!r.id || !r.name) throw new Error("Chaque pièce a un id et un nom.");
-    r.area = num(r.area, 1);
+    if (r.circulation) r.area = 0; else r.area = num(r.area, 1);
+    if (r.host && (typeof r.host !== "object" || Array.isArray(r.host))) delete r.host;
   }
   return out;
 }
@@ -3208,9 +3257,9 @@ function problems() {
   for (const r of doc.rooms) {
     if (ids.has(r.id)) out.push({ bad: true, text: `Deux pièces ont l'id « ${r.id} ».` });
     ids.add(r.id);
-    if (!(r.area > 0)) out.push({ bad: true, text: `${r.name} : superficie manquante.` });
+    if (!r.circulation && !(r.area > 0)) out.push({ bad: true, text: `${r.name} : superficie manquante.` });
     if (r.zone && !zoneOf(r)) out.push({ bad: true, text: `${r.name} : zone « ${r.zone} » inconnue.` });
-    if (!r.zone && !r.vertical) out.push({ text: `${r.name} : aucune zone.` });
+    if (!r.zone && !r.vertical && !r.circulation) out.push({ text: `${r.name} : aucune zone.` });
   }
   doc.links.forEach((l) => {
     const A = roomById(l.a), B = roomById(l.b);
@@ -3257,7 +3306,7 @@ function load(d, fit = true) {
 }
 function exportDoc() {
   const out = clone(doc);
-  for (const r of out.rooms) if (r.layout) r.layout = { x: Math.round(r.layout.x), y: Math.round(r.layout.y) };
+  for (const r of out.rooms) { if (r.layout) r.layout = { x: Math.round(r.layout.x), y: Math.round(r.layout.y) }; if (r.circulation) delete r.area; }
   return out;
 }
 
@@ -3291,7 +3340,7 @@ function simulate(onlyMissing, seed, rooms) {
     let x, y;
     if (fixed.has(r.id)) { x = r.layout.x; y = r.layout.y; }
     else { const a = (i / rooms.length) * Math.PI * 2 + seed * 1.7; const rr = spread * (0.5 + Math.random() * 0.5); x = Math.cos(a) * rr; y = Math.sin(a) * rr; }
-    return { r, x, y, rad: radius(r), vx: 0, vy: 0 };
+    return { r, x, y, rad: r.circulation ? pillSize(r).w : radius(r), vx: 0, vy: 0 };
   });
   const byId = new Map(P.map((p) => [p.r.id, p]));
   for (let it = 0; it < 600; it++) {
@@ -3377,10 +3426,34 @@ function fitView() {
   view = { k, x: W / 2 - ((x0 + x1) / 2) * k, y: H / 2 - ((y0 + y1) / 2) * k - 20 };
   applyView();
 }
+// A stair or an elevator can be set in a room, or on the link between two rooms, floor by floor
+// (host: { level: room id | [room id, room id] }): it is then a small badge on that room or link.
+const BADGE_R = 13;
+let hostedAt = new Map(), dragVert = null;
+function viewLevel() { return doc.levels.length === 0 ? "*" : doc.levels.length === 1 ? doc.levels[0].id : curLevel === "*" ? null : curLevel; }
+function hostOf(r, lv = viewLevel()) { return r.vertical && r.host && lv ? r.host[lv] || null : null; }
+function placeHosted() {
+  hostedAt = new Map();
+  for (const r of doc.rooms) {
+    const h = hostOf(r); if (!h || r.id === dragVert) continue;
+    if (typeof h === "string") {
+      const H = roomById(h); if (!H || !isVisible(H)) continue;
+      if (H.circulation) { const { w, h } = pillSize(H); hostedAt.set(r.id, { x: H.layout.x + w - BADGE_R, y: H.layout.y - h }); continue; }
+      const R = radius(H); hostedAt.set(r.id, { x: H.layout.x + R * 0.72, y: H.layout.y - R * 0.72 });
+    } else {
+      const A = roomById(h[0]), B = roomById(h[1]); if (!A || !B || !isVisible(A) || !isVisible(B)) continue;
+      const p = edgePoints(A, B), t = Math.min(0.5, 26 / Math.max(1, p.d));
+      hostedAt.set(r.id, { x: (p.x1 + p.x2) / 2 + (p.x2 - p.x1) * t, y: (p.y1 + p.y2) / 2 + (p.y2 - p.y1) * t });
+    }
+  }
+}
+function pillSize(r) { const R = radius(r), h = Math.max(22, R * 0.9); return { w: Math.max(R * 1.15, String(r.name).length * 3.6 + 14, 48), h }; }
+function at(r) { return hostedAt.get(r.id) || r.layout; }
+function dispRadius(r) { return hostedAt.has(r.id) ? BADGE_R : radius(r); }
 function edgePoints(A, B) {
-  const ax = A.layout.x, ay = A.layout.y, bx = B.layout.x, by = B.layout.y;
+  const pa = at(A), pb = at(B), ax = pa.x, ay = pa.y, bx = pb.x, by = pb.y;
   const d = Math.hypot(bx - ax, by - ay) || 1, ux = (bx - ax) / d, uy = (by - ay) / d;
-  const ra = radius(A), rb = radius(B);
+  const ra = dispRadius(A), rb = dispRadius(B);
   return { x1: ax + ux * ra, y1: ay + uy * ra, x2: bx - ux * rb, y2: by - uy * rb, ux, uy, d: d - ra - rb };
 }
 function drawLink(g, l, i) {
@@ -3413,9 +3486,26 @@ function drawLink(g, l, i) {
   }
 }
 function drawRoom(g, r) {
-  const R = radius(r), selected = sel && sel.type === "room" && sel.id === r.id, from = linkFrom === r.id;
-  const grp = el("g", { class: "room", "data-id": r.id, transform: `translate(${r.layout.x},${r.layout.y})` }, g);
+  const R = radius(r), selected = sel && sel.type === "room" && sel.id === r.id, from = linkFrom === r.id, pos = at(r);
+  const grp = el("g", { class: "room", "data-id": r.id, transform: `translate(${pos.x},${pos.y})` }, g);
   const strokeAttrs = { stroke: selected || from ? "var(--sel)" : "rgba(0,0,0,.25)", "stroke-width": selected || from ? 4 : 1 };
+  if (hostedAt.has(r.id)) {
+    // Set in a room or on a link: a small badge, as the symbols of the links.
+    el("circle", { r: BADGE_R, fill: zoneOf(r) ? colorOf(r) : "#ced4da", stroke: selected ? "var(--sel)" : "var(--ink)", "stroke-width": selected ? 3 : 1.2 }, grp);
+    const ic = el("g", { fill: "none", stroke: "#111", "stroke-width": 1.6, "stroke-linecap": "round", "stroke-linejoin": "round", transform: "scale(0.85)" }, grp);
+    ic.innerHTML = VERT_ICON[r.vertical] || VERT_ICON.stair;
+    el("title", {}, grp).textContent = r.name;
+    return;
+  }
+  if (r.circulation) {
+    // Circulation: a grey pill, dashed; its area comes from the plan.
+    const { w, h } = pillSize(r);
+    el("rect", { x: -w, y: -h, width: 2 * w, height: 2 * h, rx: h, fill: "#e9ecef", "fill-opacity": 0.95, "stroke-dasharray": "6 4", ...strokeAttrs, stroke: selected || from ? "var(--sel)" : "#868e96", "stroke-width": selected || from ? 4 : 1.4 }, grp);
+    const size = Math.max(10, Math.min(13, h / 2));
+    const t = el("text", { "text-anchor": "middle", "font-size": size, "font-weight": 600, fill: "#111", y: -1 }, grp); t.textContent = r.name;
+    const u = el("text", { "text-anchor": "middle", "font-size": size - 2, fill: "#495057", y: size + 1 }, grp); u.textContent = "≈ " + fmt(circEstimate(r)) + " m² · plan";
+    return;
+  }
   if (r.vertical) {
     // Vertical circulation: a square, its symbol, and the floors it serves.
     el("rect", { x: -R, y: -R, width: 2 * R, height: 2 * R, rx: 8, fill: zoneOf(r) ? colorOf(r) : "#8d99ae", "fill-opacity": 0.9, ...strokeAttrs }, grp);
@@ -3465,8 +3555,11 @@ function drawCompass() {
 function renderDiagram() {
   const L = $("links"), R = $("rooms");
   L.innerHTML = ""; R.innerHTML = "";
+  placeHosted();
   doc.links.forEach((l, i) => drawLink(L, l, i));
-  for (const r of visibleRooms()) drawRoom(R, r);
+  const vis = visibleRooms();
+  for (const r of vis) if (!hostedAt.has(r.id)) drawRoom(R, r);
+  for (const r of vis) if (hostedAt.has(r.id)) drawRoom(R, r);
   drawCompass();
   renderLevelBar();
   applyView();
@@ -3525,12 +3618,13 @@ function renderAreas() {
   const t = totals();
   let h = '<tr><th>Pièce</th><th class="n">Nombre</th><th class="n">m² chacune</th><th class="n">m²</th></tr>';
   const groups = [...zones().map((z) => ({ z, rooms: doc.rooms.filter((r) => r.zone === z.id) })),
-    { z: { name: "Sans zone", color: "#adb5bd" }, rooms: doc.rooms.filter((r) => !zoneOf(r)) }];
+    { z: { name: "Sans zone", color: "#adb5bd" }, rooms: doc.rooms.filter((r) => !zoneOf(r) && !r.circulation) },
+    { z: { name: "Circulation (plan)", color: "#e9ecef" }, rooms: doc.rooms.filter((r) => !zoneOf(r) && r.circulation) }];
   for (const g of groups) {
     if (!g.rooms.length) continue;
     const sum = g.rooms.reduce((s, r) => s + areaOf(r), 0);
     h += `<tr class="zone"><td><span class="chip" style="background:${esc(g.z.color)}">${esc(g.z.name)}</span></td><td></td><td></td><td class="n">${fmt(sum)}</td></tr>`;
-    for (const r of g.rooms) h += `<tr><td>${esc(r.name)}${r.exterior ? " <span class='hint'>(hors brut)</span>" : ""}${r.vertical ? ` <span class='hint'>(${floorsServed(r)} étages)</span>` : floorsOf(levelsOf(r)[0]) > 1 ? ` <span class='hint'>(× ${floorsOf(levelsOf(r)[0])} étages)</span>` : ""}</td><td class="n">${r.vertical ? floorsServed(r) : (r.count || 1) * floorsOf(levelsOf(r)[0])}</td><td class="n">${fmt(r.area)}</td><td class="n">${fmt(areaOf(r))}</td></tr>`;
+    for (const r of g.rooms) if (r.circulation) h += `<tr><td>${esc(r.name)} <span class='hint'>(${esc(levelById(levelsOf(r)[0])?.name || "")})</span></td><td class="n">${floorsOf(levelsOf(r)[0])}</td><td class="n">≈ ${fmt(circEstimate(r))}</td><td class="n hint">dans le brut</td></tr>`; else h += `<tr><td>${esc(r.name)}${r.exterior ? " <span class='hint'>(hors brut)</span>" : ""}${r.vertical ? ` <span class='hint'>(${floorsServed(r)} étages)</span>` : floorsOf(levelsOf(r)[0]) > 1 ? ` <span class='hint'>(× ${floorsOf(levelsOf(r)[0])} étages)</span>` : ""}</td><td class="n">${r.vertical ? floorsServed(r) : (r.count || 1) * floorsOf(levelsOf(r)[0])}</td><td class="n">${fmt(r.area)}</td><td class="n">${fmt(areaOf(r))}</td></tr>`;
   }
   h += `<tr class="total"><td>Superficie nette habitable</td><td></td><td></td><td class="n">${fmt(t.net)}</td></tr>`;
   h += `<tr><td>Coefficient brut / net</td><td></td><td></td><td class="n">× ${fmt(t.f)}</td></tr>`;
@@ -3552,7 +3646,7 @@ function renderSheets() {
   const out = doc.rooms.map((r) => {
     const z = zoneOf(r), lv = (doc.levels || []).find((l) => l.id === r.level);
     const meta = [r.vertical ? VERTICALS[r.vertical] : null, z ? z.name : "Sans zone",
-      r.vertical ? "dessert " + levelsOf(r).map((i) => levelById(i)?.name).filter(Boolean).join(", ") : lv ? lv.name : null, (r.count > 1 ? r.count + " × " : "") + fmt(r.area) + " m²",
+      r.vertical ? "dessert " + levelsOf(r).map((i) => levelById(i)?.name).filter(Boolean).join(", ") : lv ? lv.name : null, r.circulation ? "circulation, superficie calculée sur le plan" : (r.count > 1 ? r.count + " × " : "") + fmt(r.area) + " m²",
       r.areaMin || r.areaMax ? `de ${fmt(r.areaMin || r.area)} à ${fmt(r.areaMax || r.area)} m²` : null,
       r.minWidth ? `largeur min. ${fmt(r.minWidth)} m` : null,
       r.orientation && r.orientation.length ? "orientée " + r.orientation.map((d) => DIRS[d]).join(", ") : null,
@@ -3677,6 +3771,8 @@ function useTemplate(id) {
   if (!undo) $("toastUndo").hidden = true;
 }
 function setProjectType(type) {
+  const was = GROSS_FACTORS[doc.project.type];
+  if (!doc.project.grossFactor || doc.project.grossFactor === was) doc.project.grossFactor = GROSS_FACTORS[type] || 1.15;
   doc.project.type = type;
   if (!doc.rooms.length) doc.zones = typeZones(type);
   changed();
@@ -3684,22 +3780,30 @@ function setProjectType(type) {
 function newProject(type) {
   undo = doc.rooms.length ? clone(doc) : null;
   curLevel = "*";
-  load({ format: FORMAT, project: { name: "Nouveau programme", type, streetSide: "south", grossFactor: 1.15 }, zones: typeZones(type),
+  load({ format: FORMAT, project: { name: "Nouveau programme", type, streetSide: "south", grossFactor: GROSS_FACTORS[type] || 1.15 }, zones: typeZones(type),
     levels: [{ id: "rdc", name: "Rez-de-chaussée", elevation: 0 }], rooms: [], links: [] });
   if (undo) toast("Nouveau programme");
 }
 // The rooms + Piece offers for the type of the project.
+// Circulation offered by type: a passage in a dwelling, a common corridor in a multi-unit building.
+const CIRCULATION_OFFERS = {
+  "single-family": [{ en: "Passage", fr: "Passage" }],
+  multiplex: [{ en: "Passage", fr: "Passage" }, { en: "Common corridor", fr: "Corridor commun" }],
+  "apartment-tower": [{ en: "Common corridor", fr: "Corridor commun" }, { en: "Elevator lobby", fr: "Hall d'ascenseurs" }]
+};
+// Gross / net by type: open plans in a house, more corridors in a tower (commercial will be higher).
+const GROSS_FACTORS = { "single-family": 1.1, multiplex: 1.15, "apartment-tower": 1.2 };
 function renderAddMenu() {
-  const m = $("addMenu"), list = tr(projectType().rooms);
-  m.innerHTML = list.map((x, i) => `<button data-sug="${i}" role="menuitem"><span class="dot" style="background:${esc(zones().find((z) => z.id === x.zone)?.color || "#adb5bd")}"></span>${esc(x.name)}<span class="hint">${x.vertical ? (x.vertical === "stair" ? "▤" : "▣") : fmt(x.area) + " m²"}</span></button>`).join("") +
+  const m = $("addMenu"), list = tr(projectType().rooms).concat((CIRCULATION_OFFERS[doc.project.type] || CIRCULATION_OFFERS["single-family"]).map((n) => ({ name: tr(n), circulation: true })));
+  m.innerHTML = list.map((x, i) => `<button data-sug="${i}" role="menuitem"><span class="dot" style="background:${esc(zones().find((z) => z.id === x.zone)?.color || "#adb5bd")}"></span>${esc(x.name)}<span class="hint">${x.vertical ? (x.vertical === "stair" ? "▤" : "▣") : x.circulation ? "plan" : fmt(x.area) + " m²"}</span></button>`).join("") +
     `<button data-sug="" role="menuitem"><span class="dot"></span>Autre pièce…</button>`;
   m.querySelectorAll("[data-sug]").forEach((b) => (b.onclick = () => { closeMenus(); b.dataset.sug === "" ? addRoom() : addSuggested(list[+b.dataset.sug]); }));
 }
 function addSuggested(x) {
   const svg = $("svg"), cx = (svg.clientWidth / 2 - view.x) / view.k, cy = (svg.clientHeight / 2 - view.y) / view.k;
-  const r = { id: uniqueId(x.name), name: x.name, area: x.area, layout: { x: cx + (Math.random() - 0.5) * 40, y: cy + (Math.random() - 0.5) * 40 } };
+  const r = { id: uniqueId(x.name), name: x.name, area: x.circulation ? 0 : x.area, layout: { x: cx + (Math.random() - 0.5) * 40, y: cy + (Math.random() - 0.5) * 40 } };
   if (x.zone && zones().some((z) => z.id === x.zone)) r.zone = x.zone;
-  for (const k of ["vertical", "unit", "isEntrance", "exterior"]) if (x[k]) r[k] = x[k];
+  for (const k of ["vertical", "unit", "isEntrance", "exterior", "circulation"]) if (x[k]) r[k] = x[k];
   if (!r.vertical && doc.levels.length) r.level = curLevel !== "*" && levelById(curLevel) ? curLevel : firstLevel();
   doc.rooms.push(r); win = { type: "room", id: r.id }; sel = { type: "room", id: r.id }; changed();
 }
@@ -3829,15 +3933,17 @@ function roomPanel(s, r) {
   const vert = r.vertical ? `<label>Type</label>
     <div class="relpick">${Object.entries(VERTICALS).map(([k, v]) => `<button data-vert="${k}" class="${k === r.vertical ? "on" : ""}"><svg width="18" height="18" viewBox="-11 -11 22 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${VERT_ICON[k]}</svg>${v}</button>`).join("")}</div>
     <label>Étages desservis</label><div class="row" style="flex-wrap:wrap">${lv.map((l) => `<label style="margin:0;color:var(--ink);flex:0 0 auto;padding-right:10px"><input type="checkbox" data-vl="${esc(l.id)}" style="width:auto"${onLevel(r, l.id) ? " checked" : ""}> ${esc(l.name)}</label>`).join("") || "<span class='hint'>Ajoute des étages d'abord.</span>"}</div>` : "";
-  s.innerHTML = `${vert}<label>Nom</label><input data-k="name" value="${esc(r.name)}">
-    ${r.vertical ? `<label>Superficie par étage (m²)</label><input data-k="area" type="number" min="0.5" step="0.5" value="${esc(r.area)}">` : `<div class="row"><div><label>Superficie (m²)</label><input data-k="area" type="number" min="0.5" step="0.5" value="${esc(r.area)}"></div>
+  const hosts = r.vertical && r.host ? Object.entries(r.host).map(([k, h]) => `<div class="row" style="align-items:center"><span>${esc(levelById(k)?.name || "")} : ${Array.isArray(h) ? "entre " + h.map((x) => esc(roomById(x)?.name || x)).join(" et ") : "dans " + esc(roomById(h)?.name || h)}</span><button data-unhost="${esc(k)}" title="En faire une bulle à cet étage">Retirer</button></div>`).join("") : "";
+  const circ = r.circulation ? `<p class="hint">Superficie calculée sur le plan : environ ${fmt(circEstimate(r))} m² (coefficient brut / net ${fmt(doc.project.grossFactor || 1)}, selon le type de bâtiment).</p>` : "";
+  s.innerHTML = `${vert}${hosts ? "<label>Intégré</label>" + hosts : r.vertical ? `<p class="hint">Glisse-le dans une pièce ou sur un lien pour l'y intégrer à cet étage.</p>` : ""}<label>Nom</label><input data-k="name" value="${esc(r.name)}">${circ}
+    ${r.circulation ? "" : r.vertical ? `<label>Superficie par étage (m²)</label><input data-k="area" type="number" min="0.5" step="0.5" value="${esc(r.area)}">` : `<div class="row"><div><label>Superficie (m²)</label><input data-k="area" type="number" min="0.5" step="0.5" value="${esc(r.area)}"></div>
     <div><label>Nombre</label><input data-k="count" type="number" min="1" step="1" value="${esc(r.count || 1)}"></div></div>`}
-    ${r.vertical ? "" : `<div class="row"><div><label>Min (m²)</label><input data-k="areaMin" type="number" step="0.5" value="${esc(r.areaMin ?? "")}"></div>
+    ${r.vertical || r.circulation ? "" : `<div class="row"><div><label>Min (m²)</label><input data-k="areaMin" type="number" step="0.5" value="${esc(r.areaMin ?? "")}"></div>
     <div><label>Max (m²)</label><input data-k="areaMax" type="number" step="0.5" value="${esc(r.areaMax ?? "")}"></div>
     <div><label>Largeur min. (m)</label><input data-k="minWidth" type="number" step="0.1" value="${esc(r.minWidth ?? "")}"></div></div>`}
     <label>Zone</label><select data-k="zone"><option value="">—</option>${zones().map((z) => `<option value="${esc(z.id)}"${z.id === r.zone ? " selected" : ""}>${esc(z.name)}</option>`).join("")}</select>
     ${r.vertical ? "" : `<label>Étage</label><select data-k="level"><option value="">—</option>${lv.map((l) => `<option value="${esc(l.id)}"${l.id === r.level ? " selected" : ""}>${esc(l.name)}</option>`).join("")}</select>`}
-    ${r.vertical ? "" : `<label>Orientation voulue</label><div class="row">${Object.entries(DIRS).map(([k, n]) => `<label style="margin:0;color:var(--ink)"><input type="checkbox" data-o="${k}" style="width:auto"${(r.orientation || []).includes(k) ? " checked" : ""}> ${n}</label>`).join("")}</div>
+    ${r.vertical || r.circulation ? "" : `<label>Orientation voulue</label><div class="row">${Object.entries(DIRS).map(([k, n]) => `<label style="margin:0;color:var(--ink)"><input type="checkbox" data-o="${k}" style="width:auto"${(r.orientation || []).includes(k) ? " checked" : ""}> ${n}</label>`).join("")}</div>
     <div class="row" style="margin-top:6px"><label style="margin:0;color:var(--ink)"><input type="checkbox" data-b="isEntrance" style="width:auto"${r.isEntrance ? " checked" : ""}> Entrée</label>
     <label style="margin:0;color:var(--ink)" title="Extérieur, garage ou stationnement : hors superficie brute"><input type="checkbox" data-b="exterior" style="width:auto"${r.exterior ? " checked" : ""}> Hors brut</label>
     ${projectType().units || r.unit ? `<label style="margin:0;color:var(--ink)" title="Compté dans le nombre de logements"><input type="checkbox" data-b="unit" style="width:auto"${r.unit ? " checked" : ""}> Logement</label>` : ""}</div>`}
@@ -3861,6 +3967,7 @@ function roomPanel(s, r) {
     const set = new Set(r.orientation || []); i.checked ? set.add(i.dataset.o) : set.delete(i.dataset.o);
     r.orientation = Object.keys(DIRS).filter((d) => set.has(d)); if (!r.orientation.length) delete r.orientation; changed(false);
   }));
+  s.querySelectorAll("[data-unhost]").forEach((b) => (b.onclick = () => { delete r.host[b.dataset.unhost]; if (!Object.keys(r.host).length) delete r.host; changed(); }));
   s.querySelectorAll("[data-vert]").forEach((b) => (b.onclick = () => { r.vertical = b.dataset.vert; if (r.name === VERTICALS.stair || r.name === VERTICALS.elevator) r.name = VERTICALS[r.vertical]; changed(); }));
   s.querySelectorAll("[data-vl]").forEach((i) => i.addEventListener("change", () => {
     const set = new Set(levelsOf(r)); i.checked ? set.add(i.dataset.vl) : set.delete(i.dataset.vl);
@@ -3874,9 +3981,14 @@ function roomPanel(s, r) {
   s.querySelectorAll("[data-qdel]").forEach((b) => b.addEventListener("click", () => { r.requirements.splice(+b.dataset.qdel, 1); if (!r.requirements.length) delete r.requirements; changed(); }));
   $("addReq").onclick = () => { (r.requirements = r.requirements || []).push({ category: "other", text: "", priority: "wanted" }); changed(); s.querySelector("#reqs .req:last-child input")?.focus(); };
 }
+// Takes the stairs and elevators out of the rooms or links that are gone.
+function dropHost(gone) {
+  for (const v of doc.rooms) if (v.host) { for (const k in v.host) if (gone(v.host[k])) delete v.host[k]; if (!Object.keys(v.host).length) delete v.host; }
+}
 function renameRoom(r, value) {
   const id = uniqueId(value, r), old = r.id;
   for (const l of doc.links) { if (l.a === old) l.a = id; if (l.b === old) l.b = id; }
+  for (const v of doc.rooms) if (v.host) for (const k in v.host) { const h = v.host[k]; v.host[k] = Array.isArray(h) ? h.map((x) => (x === old ? id : x)) : h === old ? id : h; }
   r.id = id; sel = { type: "room", id }; if (win && win.type === "room") win.id = id; changed();
 }
 function linkPanel(s, l) {
@@ -3927,7 +4039,37 @@ function planRoomsOn(lv) {
 }
 // Position of a bubble seen from the street: u along it, t away from it.
 function planUT(p) { const s = streetVector(); p = p || { x: 0, y: 0 }; return { u: p.x * s.y - p.y * s.x, t: -(p.x * s.x + p.y * s.y) }; }
-function planGross(rooms) { const f = doc.project.grossFactor || 1; return rooms.filter((r) => !r.vertical).reduce((a, r) => a + r.area * (r.count || 1) * (r.exterior ? 1 : f), 0); }
+// The links the plan follows: those of the diagram, and a stair or an elevator set in a room or on a
+// link, which opens wide on its room (or rooms) on that floor.
+function planLinks() {
+  const out = doc.links.slice();
+  for (const v of doc.rooms) if (v.vertical && v.host) for (const h of Object.values(v.host))
+    for (const id of Array.isArray(h) ? h : [h]) out.push({ a: v.id, b: id, relation: "required", kind: "opening", hosted: true });
+  return out;
+}
+// The room (or rooms) a stair or an elevator is set in, on a floor.
+function planHostOf(v, lvId) { const h = v.host && (lvId === null ? Object.values(v.host)[0] : v.host[lvId]); return h ? (Array.isArray(h) ? h : [h]) : []; }
+// Circulation: the cells the plan leaves between the rooms, named after the circulation bubbles.
+function planIsCirc(cl) { return !cl.shaft && !cl.court && (!cl.room || !!cl.room.circulation); }
+// Each circulation cell of a floor takes the bubble whose linked rooms it touches most; each bubble
+// gets one cell at least while there are enough.
+function planNameCirculation(cells, F) {
+  const bubbles = F.circ || []; if (!bubbles.length) return cells;
+  const free = cells.filter((c) => !c.shaft && !c.court && !c.room);
+  if (!free.length) return cells;
+  const links = planLinks();
+  const near = (c, b) => cells.filter((o) => o.room && !o.room.circulation && links.some((l) => (l.a === b.id && l.b === o.room.id) || (l.b === b.id && l.a === o.room.id)) && planShared(c.poly, o.poly)).length;
+  const area = (c) => Math.abs(polyArea(c.poly));
+  const give = new Map();
+  for (const b of bubbles) {
+    const left = free.filter((c) => !give.has(c)); if (!left.length) break;
+    left.sort((x, y) => near(y, b) - near(x, b) || area(y) - area(x));
+    give.set(left[0], b);
+  }
+  for (const c of free) if (!give.has(c)) give.set(c, bubbles.reduce((a, b) => (near(c, b) > near(c, a) ? b : a), bubbles[0]));
+  return cells.map((c) => (give.has(c) ? { ...c, room: give.get(c), name: give.get(c).name } : c));
+}
+function planGross(rooms) { const f = doc.project.grossFactor || 1; return rooms.filter((r) => !r.vertical && !r.circulation).reduce((a, r) => a + r.area * (r.count || 1) * (r.exterior ? 1 : f), 0); }
 
 // ---------- plan: geometry ----------
 const rectPoly = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
@@ -3996,7 +4138,9 @@ function planFacades(cell, cells) {
 // The rooms of a floor as items to place: each room once per count, its bubble seen from the street
 // and scaled to the floor (mu across, mt in depth, 0 to 1), the entrance always on the street.
 function planItems(F, rnd, jitter) {
-  const pts = F.rooms.map((r) => planUT(r.layout));
+  const lvId = F.lv ? F.lv.id : null, nearStair = new Map();
+  for (const v of F.rooms) if (v.vertical) for (const id of planHostOf(v, lvId)) nearStair.set(id, v.layout);
+  const pts = F.rooms.map((r) => planUT(nearStair.get(r.id) || r.layout));
   const u0 = Math.min(...pts.map((p) => p.u)), u1 = Math.max(...pts.map((p) => p.u));
   const t0 = Math.min(...pts.map((p) => p.t)), t1 = Math.max(...pts.map((p) => p.t));
   const items = [];
@@ -4090,6 +4234,8 @@ function planBar(F, frame, rnd, jitter) {
     W = Math.round(W * 10) / 10;
   }
   let D = Math.max(area / W, core ? core.y1 : 0, 3);
+  const spine = planSpine(F, frame, W, D, rnd, jitter);
+  if (spine) return spine;
   const items = planItems(F, rnd, jitter).map((it) => ({ ...it, mu: it.mu * W, mt: it.mt * D }));
   const circ = W * D - coreArea - items.reduce((a, it) => a + it.area, 0);
   if (circ > 0.5) items.push({ room: null, key: "circulation", name: "Circulation", area: circ, mu: core ? (core.x0 + core.x1) / 2 : W / 2, mt: core ? (core.y0 + core.y1) / 2 : D / 2 });
@@ -4130,6 +4276,53 @@ function planBar(F, frame, rnd, jitter) {
   return cells;
 }
 
+// A corridor that serves three rooms or more of its floor (a common corridor, the passage of the
+// bedrooms) runs the width of the bar beside the core: the rooms on both sides of it, each reaching it.
+function planSpine(F, frame, W, D, rnd, jitter) {
+  const { core } = frame, links = planLinks();
+  const items0 = planItems(F, rnd, jitter);
+  const served = (b) => items0.filter((it) => links.some((l) => l.relation !== "avoid" && ((l.a === b.id && l.b === it.room.id) || (l.b === b.id && l.a === it.room.id)))).length;
+  const bubble = (F.circ || []).map((b) => ({ b, n: served(b) })).sort((x, y) => y.n - x.n)[0];
+  if (!bubble || bubble.n < 3) return null;
+  const towers = doc.project.type !== "single-family", cw = towers ? 1.8 : 1.1;
+  const coreArea = core ? (core.x1 - core.x0) * (core.y1 - core.y0) : 0;
+  const net = items0.reduce((a, it) => a + it.area, 0);
+  // The corridor is the circulation: the floor as deep as its rooms, core and corridor need (walls aside).
+  D = Math.max((net + coreArea + W * cw) / W * 1.03, core ? core.y1 + cw + 2.5 : 0);
+  // The corridor behind the core when it stands in the front half, in front of it otherwise.
+  let ys = core ? core.y1 : (D - cw) / 2;
+  if (core && core.y0 > D / 2 && core.y0 - cw >= 2.5) ys = core.y0 - cw;
+  const ye = ys + cw;
+  const items = items0.map((it) => ({ ...it, mu: it.mu * W, mt: it.mt * D }));
+  const circ = W * D - coreArea - W * cw - net;
+  if (circ > 0.5) items.push({ room: null, key: "circulation", name: "Circulation", area: circ, mu: core ? (core.x0 + core.x1) / 2 : W / 2, mt: ys });
+  const front = [], back = [];
+  if (core && ys === core.y1) {
+    front.push({ x: 0, y: 0, w: core.x0, h: ys }, { x: core.x0, y: 0, w: core.x1 - core.x0, h: core.y0 }, { x: core.x1, y: 0, w: W - core.x1, h: ys });
+    back.push({ x: 0, y: ye, w: W, h: D - ye });
+  } else if (core) {
+    front.push({ x: 0, y: 0, w: W, h: ys });
+    back.push({ x: 0, y: ye, w: core.x0, h: D - ye }, { x: core.x0, y: core.y1, w: core.x1 - core.x0, h: D - core.y1 }, { x: core.x1, y: ye, w: W - core.x1, h: D - ye });
+  } else { front.push({ x: 0, y: 0, w: W, h: ys }); back.push({ x: 0, y: ye, w: W, h: D - ye }); }
+  const rects = [front.filter((r) => r.w * r.h > 0.5), back.filter((r) => r.w * r.h > 0.5)];
+  const cap = rects.map((list) => list.reduce((a, r) => a + r.w * r.h, 0));
+  const scale = (cap[0] + cap[1]) / (items.reduce((a, it) => a + it.area, 0) || 1);
+  // Front side first, by depth; then each side along the street, rectangle by rectangle.
+  const sides = [[], []];
+  let acc = 0;
+  for (const it of [...items].sort((x, y) => x.mt - y.mt)) { const a = it.area * scale; (acc + a / 2 <= cap[0] ? sides[0] : sides[1]).push(it); acc += a; }
+  const cells = [{ room: null, key: "spine", name: "Circulation", area: W * cw, poly: rectPoly(0, ys, W, cw) }];
+  rects.forEach((list, k) => {
+    const its = [...sides[k]].sort((x, y) => x.mu - y.mu), groups = list.map(() => []);
+    const c = list.map((r) => r.w * r.h), tot = c.reduce((a, b) => a + b, 0), sc = tot / (its.reduce((a, it) => a + it.area, 0) || 1);
+    let a0 = 0, j = 0, end = c[0] || 0;
+    for (const it of its) { const m = a0 + (it.area * sc) / 2; while (j < list.length - 1 && m > end) end += c[++j]; groups[j].push(it); a0 += it.area * sc; }
+    list.forEach((r, i) => { if (groups[i].length) planSlice(r, groups[i], rnd, cells); else cells.push({ room: null, key: "void-" + k + "-" + i, name: "Circulation", area: r.w * r.h, poly: rectPoly(r.x, r.y, r.w, r.h) }); });
+  });
+  if (core) cells.push(...planCoreCells(F, core, core.x0, core.y0));
+  return cells;
+}
+
 // ---------- plan: wings ----------
 // Groups of rooms for the wings: by zone, the small ones joined to the zone they link to most,
 // then merged or split to the number of wings of the form.
@@ -4138,7 +4331,7 @@ function planGroups(items, n) {
   for (const it of items) { const k = it.zone || "-"; (by.get(k) || by.set(k, []).get(k)).push(it); }
   let groups = [...by.values()];
   const area = (g) => g.reduce((a, it) => a + it.area, 0), total = area(items) || 1;
-  const links = (g, h) => doc.links.filter((l) => l.relation !== "avoid" && ((g.some((x) => x.room && x.room.id === l.a) && h.some((x) => x.room && x.room.id === l.b)) || (g.some((x) => x.room && x.room.id === l.b) && h.some((x) => x.room && x.room.id === l.a)))).length;
+  const links = (g, h) => planLinks().filter((l) => l.relation !== "avoid" && ((g.some((x) => x.room && x.room.id === l.a) && h.some((x) => x.room && x.room.id === l.b)) || (g.some((x) => x.room && x.room.id === l.b) && h.some((x) => x.room && x.room.id === l.a)))).length;
   const merge = () => {
     groups.sort((a, b) => area(a) - area(b));
     const g = groups.shift();
@@ -4416,29 +4609,31 @@ function planDoors(cells) {
   const doors = [], rooms = cells.filter((r) => !r.shaft && !r.court), byRoom = new Map();
   for (const r of rooms) if (r.room) (byRoom.get(r.room.id) || byRoom.set(r.room.id, []).get(r.room.id)).push(r);
   const has = new Set(), pair = new Set();
-  const add = (a, b, kind, seg) => {
+  const links = planLinks();
+  const add = (a, b, kind, seg, wide) => {
     const k = [a.key, b.key].sort().join("|"); if (pair.has(k)) return; pair.add(k);
-    const w = kind === "opening" ? Math.min(1.8, seg.len - 0.2) : Math.min(0.9, seg.len - 0.2);
+    const w = wide ? seg.len - 0.2 : kind === "opening" ? Math.min(1.8, seg.len - 0.2) : Math.min(0.9, seg.len - 0.2);
     const into = PLAN_HALLS.test(b.name) && !PLAN_HALLS.test(a.name) ? a : b;
     doors.push(planDoor(kind, a, b, seg, into, w));
     has.add(a.key); has.add(b.key);
   };
-  for (const l of doc.links) {
+  // A stair set in a room first: it opens on it all along their wall.
+  for (const l of [...links].sort((x, y) => !!y.hosted - !!x.hosted)) {
     if (l.relation === "avoid" || l.relation === "indirect" || l.kind === "visual" || l.kind === "acoustic") continue;
     for (const a of byRoom.get(l.a) || []) for (const b of byRoom.get(l.b) || []) {
-      const seg = planShared(a.poly, b.poly); if (seg) add(a, b, l.kind === "opening" ? "opening" : "door", seg);
+      const seg = planShared(a.poly, b.poly); if (seg) add(a, b, l.kind === "opening" ? "opening" : "door", seg, l.hosted);
     }
   }
-  const halls = rooms.filter((r) => !r.room || PLAN_HALLS.test(r.name));
+  const halls = rooms.filter((r) => planIsCirc(r) || PLAN_HALLS.test(r.name));
   // The halls and corridors open on each other.
-  for (const h of halls) for (const o of halls) if (h !== o && !h.room && !o.room) { const seg = planShared(h.poly, o.poly); if (seg) add(h, o, "opening", seg); }
+  for (const h of halls) for (const o of halls) if (h !== o && planIsCirc(h) && planIsCirc(o)) { const seg = planShared(h.poly, o.poly); if (seg) add(h, o, "opening", seg); }
   for (const r of rooms) {
-    if (has.has(r.key) || !r.room) continue;
+    if (has.has(r.key) || !r.room || planIsCirc(r)) continue;
     let done = false;
     for (const h of halls) { if (h === r) continue; const seg = planShared(r.poly, h.poly); if (seg) { add(r, h, r.room.vertical ? "opening" : "door", seg); done = true; break; } }
     if (!done) for (const o of rooms) {
       if (o === r || !o.room) continue;
-      if (!doc.links.some((l) => l.relation !== "avoid" && ((l.a === r.room.id && l.b === o.room.id) || (l.b === r.room.id && l.a === o.room.id)))) continue;
+      if (!links.some((l) => l.relation !== "avoid" && ((l.a === r.room.id && l.b === o.room.id) || (l.b === r.room.id && l.a === o.room.id)))) continue;
       const seg = planShared(r.poly, o.poly); if (seg) { add(r, o, "door", seg); done = true; break; }
     }
     // A stair or an elevator still closed opens on any neighbour: every floor must reach it.
@@ -4459,25 +4654,25 @@ function planDoors(cells) {
 function planScore(cells) {
   const byRoom = new Map();
   for (const r of cells) if (r.room && !r.shaft) (byRoom.get(r.room.id) || byRoom.set(r.room.id, []).get(r.room.id)).push(r);
-  const circ = cells.filter((r) => !r.room && !r.shaft && !r.court);
+  const circ = cells.filter(planIsCirc), links = planLinks();
   const onCirc = (list) => list.some((x) => circ.some((c) => planShared(x.poly, c.poly)));
   let score = 0, req = 0, reqOk = 0;
-  for (const l of doc.links) {
+  for (const l of links) {
     const A = byRoom.get(l.a), B = byRoom.get(l.b); if (!A || !B) continue;
     let touch = A.some((a) => B.some((b) => planShared(a.poly, b.poly)));
     // A hall or a corridor goes on into the circulation: a room on the circulation reaches it.
-    if (!touch && l.relation !== "avoid" && (A.some((a) => PLAN_HALLS.test(a.name)) || B.some((b) => PLAN_HALLS.test(b.name)))) touch = onCirc(A) && onCirc(B);
+    if (!touch && l.relation !== "avoid" && (A.some((a) => PLAN_HALLS.test(a.name) || planIsCirc(a)) || B.some((b) => PLAN_HALLS.test(b.name) || planIsCirc(b)))) touch = onCirc(A) && onCirc(B);
     if (l.relation === "required") { req++; if (touch) { reqOk++; score += 4; } }
     else if (l.relation === "wanted") score += touch ? 1 : 0;
     else if (l.relation === "avoid") score += touch ? -3 : 0;
   }
   // A stair or an elevator must open on a hall, the circulation or a room linked to it.
   for (const v of cells.filter((x) => x.room && x.room.vertical && !x.shaft)) {
-    const ok = cells.some((o) => o !== v && !o.shaft && (!o.room || PLAN_HALLS.test(o.name) || doc.links.some((l) => (l.a === v.room.id && o.room && l.b === o.room.id) || (l.b === v.room.id && o.room && l.a === o.room.id))) && planShared(v.poly, o.poly));
+    const ok = cells.some((o) => o !== v && !o.shaft && (planIsCirc(o) || PLAN_HALLS.test(o.name) || links.some((l) => (l.a === v.room.id && o.room && l.b === o.room.id) || (l.b === v.room.id && o.room && l.a === o.room.id))) && planShared(v.poly, o.poly));
     if (!ok) score -= 6;
   }
   for (const r of cells) {
-    if (!r.room || r.room.vertical || PLAN_HALLS.test(r.name)) continue;
+    if (!r.room || r.room.vertical || r.room.circulation || PLAN_HALLS.test(r.name)) continue;
     const b = polyBox(r.poly), a = Math.max((b.x1 - b.x0) / (b.y1 - b.y0 || 1), (b.y1 - b.y0) / (b.x1 - b.x0 || 1));
     score -= Math.max(0, a - 2.2) * 1.5;
   }
@@ -4494,7 +4689,7 @@ function planFormOf(floors) {
 }
 // Every floor, best of PLAN_TRIES cuts for the variant asked.
 function planAll() {
-  const floors = planLevels().map((lv) => { const rooms = planRoomsOn(lv); return { lv, rooms, gross: planGross(rooms) }; }).filter((F) => F.rooms.length);
+  const floors = planLevels().map((lv) => { const all = planRoomsOn(lv), rooms = all.filter((r) => !r.circulation); return { lv, rooms, circ: all.filter((r) => r.circulation), gross: planGross(rooms) }; }).filter((F) => F.rooms.length);
   if (!floors.length) return null;
   const verticals = doc.rooms.filter((r) => r.vertical && floors.some((F) => F.rooms.includes(r)));
   const form = planFormOf(floors);
@@ -4521,7 +4716,7 @@ function planAll() {
   for (let t = 0; t < tries; t++) {
     const rnd = planRandom(planVariant * 7919 + t * 104729 + 17);
     const jitter = t === 0 && planVariant === 0 ? 0 : 0.12 + 0.25 * rnd();
-    const plans = floors.map((F) => ({ lv: F.lv, cells: make(F, frame, rnd, jitter) }));
+    const plans = floors.map((F) => ({ lv: F.lv, cells: planNameCirculation(make(F, frame, rnd, jitter), F) }));
     const sc = plans.map((P) => planScore(P.cells)), total = sc.reduce((a, s) => a + s.score, 0);
     if (!best || total > best.total) best = { plans, sc, total };
   }
@@ -4571,7 +4766,7 @@ function planDoorLines(d) {
 }
 
 // ---------- plan: drawing and export ----------
-function planColor(r) { return r.room ? colorOf(r.room) : "#dee2e6"; }
+function planColor(r) { return r.room && !r.room.circulation ? colorOf(r.room) : "#dee2e6"; }
 function planBuild() {
   const all = planAll(); if (!all) return null;
   const shown = showAll() ? all.plans : all.plans.filter((P) => P.lv.id === curLevel);
@@ -4607,7 +4802,7 @@ function planSvgText(B, opts = {}) {
     }
     for (const r of P.cells) g.push(r.court
       ? `<polygon points="${pts(r.poly, X0, bx)}" fill="#d3f9d8" fill-opacity="0.6" stroke="none"/>`
-      : `<polygon points="${pts(r.poly, X0, bx)}" fill="${r.shaft ? "#f1f3f5" : planColor(r)}" fill-opacity="${r.room ? 0.35 : 0.5}" stroke="${ink}" stroke-width="2" stroke-linejoin="round"/>`);
+      : `<polygon points="${pts(r.poly, X0, bx)}" fill="${r.shaft ? "#f1f3f5" : planColor(r)}" fill-opacity="${r.room && !r.room.circulation ? 0.35 : 0.5}" stroke="${ink}" stroke-width="2" stroke-linejoin="round"/>`);
     for (const d of P.doors) {
       const L = planDoorLines(d);
       g.push(`<polyline points="${pts(L.gap, X0, bx)}" stroke="#ffffff" stroke-width="4"/>`);
@@ -4617,7 +4812,7 @@ function planSvgText(B, opts = {}) {
       if (r.shaft) continue;
       const [cx, cy] = polyCentroid(r.poly), b = polyBox(r.poly);
       // A small or narrow strip of circulation goes unnamed: the plan stays readable.
-      if (!r.room && !r.court && (Math.abs(polyArea(r.poly)) < 8 || Math.min(b.x1 - b.x0, b.y1 - b.y0) < 1.8)) continue;
+      if (planIsCirc(r) && (r.room ? Math.abs(polyArea(r.poly)) < 4 : Math.abs(polyArea(r.poly)) < 8 || Math.min(b.x1 - b.x0, b.y1 - b.y0) < 1.8)) continue;
       const w = Math.min(b.x1 - b.x0, b.y1 - b.y0 + 2);
       const px = (cx - bx.x0) * sc + X0, py = Y(cy, bx);
       const fs = Math.max(8, Math.min(13, w * sc * 0.16));
@@ -4627,7 +4822,7 @@ function planSvgText(B, opts = {}) {
       lines.push(cur);
       const top = py - ((lines.length - 1) * fs) / 2 - fs * 0.3;
       lines.forEach((t, k) => g.push(`<text x="${px.toFixed(1)}" y="${(top + k * fs).toFixed(1)}" text-anchor="middle" font-size="${fs.toFixed(1)}" font-weight="600" fill="${ink}">${esc(t)}</text>`));
-      if (r.room) g.push(`<text x="${px.toFixed(1)}" y="${(top + lines.length * fs).toFixed(1)}" text-anchor="middle" font-size="${(fs - 1.5).toFixed(1)}" fill="#495057">${fmt(r.room.area)} m²</text>`);
+      if (r.room) g.push(`<text x="${px.toFixed(1)}" y="${(top + lines.length * fs).toFixed(1)}" text-anchor="middle" font-size="${(fs - 1.5).toFixed(1)}" fill="#495057">${fmt(r.room.circulation ? Math.abs(polyArea(r.poly)) : r.room.area)} m²</text>`);
     }
     const h = (bx.y1 - bx.y0) * sc + 30;
     g.push(`<line x1="${X0}" y1="${h + 8}" x2="${X0 + (bx.x1 - bx.x0) * sc}" y2="${h + 8}" stroke="#adb5bd" stroke-width="5"/><text x="${X0 + ((bx.x1 - bx.x0) * sc) / 2}" y="${h + 26}" text-anchor="middle" font-size="11" fill="#868e96">RUE</text>`);
@@ -4758,7 +4953,7 @@ function deleteSelection() {
   if (!sel) return;
   undo = clone(doc);
   let what;
-  if (sel.type === "room") { const id = sel.id; what = `${roomById(id)?.name || id} supprimée`; doc.rooms = doc.rooms.filter((r) => r.id !== id); doc.links = doc.links.filter((l) => l.a !== id && l.b !== id); }
+  if (sel.type === "room") { const id = sel.id; what = `${roomById(id)?.name || id} supprimée`; doc.rooms = doc.rooms.filter((r) => r.id !== id); doc.links = doc.links.filter((l) => l.a !== id && l.b !== id); dropHost((h) => h === id || (Array.isArray(h) && h.includes(id))); }
   else { what = "Lien supprimé"; doc.links.splice(sel.i, 1); }
   if (win && ((win.type === "room" && sel.type === "room" && win.id === sel.id) || win.type === "link")) win = null;
   sel = null; changed();
@@ -4814,11 +5009,31 @@ function download(name, text, type = "application/json") {
     let best = null, bestD = Infinity;
     for (const r of visibleRooms()) {
       if (r.id === except) continue;
-      const d = Math.hypot(w.x - r.layout.x, w.y - r.layout.y) - radius(r);
+      const p = at(r), d = Math.hypot(w.x - p.x, w.y - p.y) - dispRadius(r);
       if (d <= margin && d < bestD) { best = r.id; bestD = d; }
     }
     return best;
   };
+  // Where a stair or an elevator being moved would go: the room under the pointer, or a link near it.
+  function dropTarget(e, v) {
+    const w = toWorld(e);
+    let best = null, bestD = 0;
+    for (const r of visibleRooms()) {
+      if (r === v || r.vertical) continue;
+      const d = Math.hypot(w.x - r.layout.x, w.y - r.layout.y) - radius(r);
+      if (d < bestD) { best = r; bestD = d; }
+    }
+    if (best) return { host: best.id, label: "dans " + best.name };
+    const tol = 14 / view.k;
+    for (const l of doc.links) {
+      const A = roomById(l.a), B = roomById(l.b);
+      if (!A || !B || A.vertical || B.vertical || !isVisible(A) || !isVisible(B)) continue;
+      const p = edgePoints(A, B), dx = p.x2 - p.x1, dy = p.y2 - p.y1, L2 = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((w.x - p.x1) * dx + (w.y - p.y1) * dy) / L2));
+      if (Math.hypot(p.x1 + dx * t - w.x, p.y1 + dy * t - w.y) < tol) return { host: [l.a, l.b], label: `entre ${A.name} et ${B.name}` };
+    }
+    return null;
+  }
   const stopHold = () => { if (hold) { clearTimeout(hold); hold = null; } };
   // The line of a link being drawn follows the mouse or the finger from its first room.
   function drawWire(e, from) {
@@ -4827,11 +5042,11 @@ function download(name, text, type = "application/json") {
     const rel = $("relation").value, color = rel === "avoid" ? "#c92a2a" : "var(--sel)";
     const end = B ? edgePoints(A, B) : null;
     wire.innerHTML = "";
-    const R = radius(A), d = Math.hypot(w.x - A.layout.x, w.y - A.layout.y) || 1;
-    const x1 = end ? end.x1 : A.layout.x + ((w.x - A.layout.x) / d) * R, y1 = end ? end.y1 : A.layout.y + ((w.y - A.layout.y) / d) * R;
+    const pa = at(A), R = dispRadius(A), d = Math.hypot(w.x - pa.x, w.y - pa.y) || 1;
+    const x1 = end ? end.x1 : pa.x + ((w.x - pa.x) / d) * R, y1 = end ? end.y1 : pa.y + ((w.y - pa.y) / d) * R;
     const x2 = end ? end.x2 : w.x, y2 = end ? end.y2 : w.y;
-    el("circle", { cx: A.layout.x, cy: A.layout.y, r: R + 4, fill: "none", stroke: color, "stroke-width": 3 }, wire);
-    if (B) el("circle", { cx: B.layout.x, cy: B.layout.y, r: radius(B) + 4, fill: "none", stroke: color, "stroke-width": 3 }, wire);
+    el("circle", { cx: pa.x, cy: pa.y, r: R + 4, fill: "none", stroke: color, "stroke-width": 3 }, wire);
+    if (B) { const pb = at(B); el("circle", { cx: pb.x, cy: pb.y, r: dispRadius(B) + 4, fill: "none", stroke: color, "stroke-width": 3 }, wire); }
     el("line", { x1, y1, x2, y2, stroke: color, "stroke-width": 3, "stroke-dasharray": rel === "indirect" ? "7 6" : "", "stroke-linecap": "round" }, wire);
     if (!B) el("circle", { cx: x2, cy: y2, r: 5, fill: color }, wire);
     $("status").textContent = B ? `Lien ${RELATIONS[rel].name.toLowerCase()} : ${A.name} – ${B.name}` : `Lien depuis ${A.name} : vers une autre pièce`;
@@ -4863,17 +5078,17 @@ function download(name, text, type = "application/json") {
       if (linkMode) { if (!linkFrom) { linkFrom = id; renderDiagram(); } else if (linkFrom !== id) { const f = linkFrom; linkFrom = null; $("wire").innerHTML = ""; connect(f, id); } return; }
       if (e.button === 2) return;
       if (e.shiftKey && sel && sel.type === "room" && sel.id !== id) { connect(sel.id, id); return; }
-      const r = roomById(id), w = toWorld(e);
-      drag = { type: "room", r, dx: w.x - r.layout.x, dy: w.y - r.layout.y, sx: e.clientX, sy: e.clientY, moved: false };
+      const r = roomById(id), w = toWorld(e), p = at(r);
+      drag = { type: "room", r, dx: w.x - p.x, dy: w.y - p.y, sx: e.clientX, sy: e.clientY, moved: false, orig: { ...r.layout }, hosted: hostedAt.has(id) };
       // Long press, with the mouse as with a finger: a link starts from the bubble, no menu.
-      const at = { clientX: e.clientX, clientY: e.clientY };
+      const press = { clientX: e.clientX, clientY: e.clientY };
       hold = setTimeout(() => {
         hold = null;
         if (drag && drag.type === "room" && !drag.moved) {
           drag = { type: "wire", from: id, to: null, hold: true };
           lastRoomTap = null;
           if (navigator.vibrate) try { navigator.vibrate(15); } catch (err) { /* refused */ }
-          drawWire(at, id);
+          drawWire(press, id);
         }
       }, HOLD_MS);
       if (!(sel && sel.type === "room" && sel.id === id)) { sel = { type: "room", id }; render(); }
@@ -4901,7 +5116,9 @@ function download(name, text, type = "application/json") {
     } else if (drag.type === "room") {
       if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < SLOP) return;
       stopHold();
-      const w = toWorld(e); drag.r.layout = { x: w.x - drag.dx, y: w.y - drag.dy }; drag.moved = true; renderDiagram();
+      const w = toWorld(e); drag.r.layout = { x: w.x - drag.dx, y: w.y - drag.dy }; drag.moved = true;
+      if (drag.r.vertical && viewLevel()) { dragVert = drag.r.id; const t = dropTarget(e, drag.r); $("status").textContent = t ? `Déposer ${drag.r.name} ${t.label}` : ""; }
+      renderDiagram();
     } else {
       view.x = drag.vx + e.clientX - drag.sx; view.y = drag.vy + e.clientY - drag.sy;
       drag.moved = drag.moved || Math.abs(e.clientX - drag.sx) + Math.abs(e.clientY - drag.sy) > SLOP; applyView();
@@ -4920,6 +5137,15 @@ function download(name, text, type = "application/json") {
       else if (d.hold) renderDiagram();
       else if (!d.moved || linkOnce) setLinkMode(false);
       return;
+    }
+    if (drag.type === "room" && drag.moved && drag.r.vertical && viewLevel()) {
+      // A stair or an elevator dropped in a room or on a link is set there on this floor; dropped
+      // elsewhere it is a bubble again.
+      const r = drag.r, lv = viewLevel(), t = dropTarget(e, r);
+      dragVert = null; $("status").textContent = "";
+      if (t) { r.host = { ...(r.host || {}), [lv]: t.host }; r.layout = drag.orig; }
+      else if (r.host && r.host[lv]) { delete r.host[lv]; if (!Object.keys(r.host).length) delete r.host; }
+      drag = null; changed(); return;
     }
     if (drag.type === "room" && drag.moved) save();
     if (drag.type === "room" && !drag.moved && e.type === "pointerup") {
