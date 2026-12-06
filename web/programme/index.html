@@ -3696,7 +3696,7 @@ function load(d, fit = true) {
   circulationRule(true);
   sel = null; linkFrom = null; win = null;
   // A saved plan comes back as it was: its variant and creativity.
-  if (doc.plans && doc.plans[0]) { planVariant = doc.plans[0].variant || 0; planShape = doc.plans[0].shape || 0; planTweak = doc.plans[0].tweak || 0; planCreativity = doc.plans[0].creativity || 0; if (PLAN_FORMS[doc.plans[0].form]) planForm = doc.plans[0].form; }
+  if (doc.plans && doc.plans[0]) { planVariant = doc.plans[0].variant || 0; planShape = doc.plans[0].shape || 0; planTweak = doc.plans[0].tweak || 0; planCreativity = planShapeC = doc.plans[0].creativity || 0; if (PLAN_FORMS[doc.plans[0].form]) planForm = doc.plans[0].form; }
   if (curLevel !== "*" && !levelById(curLevel)) curLevel = firstLevel() || "*";
   if (doc.rooms.some((r) => !r.layout)) {
     // The floor of the entrance first: the stairs and elevators take their place there, then stay put on the others.
@@ -4576,17 +4576,23 @@ let planCreativity = 0;          // 0 to 100
 // Satisfaction (0 to 100) sets what the next variant changes: below a third, the shape of the building
 // (the form and the angles of its wings, planShape); to two thirds, the arrangement of the rooms in the
 // same shape (planVariant); above, a few rooms moved in the same arrangement (planTweak).
+let planShapeC = 0;              // the creativity the current shape was drawn with
 let planSatisfaction = 50, planShape = 0, planTweak = 0, planTweakRnd = null, planLast = null;
 const planBestT = new Map();
 // The shape of a variant, in the form chosen (never another form): mirrored or not, its proportions
 // (deeper or shallower wings and bands, a longer or shorter bar), the groups swapped between wings.
+// The more creative, the farther a new shape goes: proportions up to 50 % off, a jog (part of the
+// building set back or forward, joined by an angled stretch) and facades at angles of their own. Each is
+// a change of the whole plan as one piece, so every wall, door and link is kept.
 function planShapeOf() {
-  if (!planShape) return { mirror: false, prop: 1, swap: false };
-  const r = planRandom(planShape * 40503 + 7); r();
-  return { mirror: planShape % 2 === 1, prop: 0.8 + 0.4 * r(), swap: Math.floor(planShape / 2) % 2 === 1 };
+  if (!planShape) return { mirror: false, prop: 1, swap: false, jog: 0, warp: 0 };
+  const r = planRandom(planHash(planShape, 40503)); r();
+  const c = planShapeC / 100, prop = 1 + (r() * 2 - 1) * (0.15 + 0.35 * c), jr = r() * 2 - 1, wr = r();
+  return { mirror: planShape % 2 === 1, prop, swap: Math.floor(planShape / 2) % 2 === 1,
+    jog: c > 0.2 && Math.abs(jr) > 0.25 ? jr * c : 0, warp: c > 0.4 && wr < 0.5 ? 0.6 * c : 0 };
 }     // the cut kept for a variant and a round, that a tweak starts from
 function planNextVariant() {
-  if (planSatisfaction < 34) { planShape++; planVariant++; planTweak = 0; }
+  if (planSatisfaction < 34) { planShape++; planVariant++; planTweak = 0; planShapeC = planCreativity; }
   else if (planSatisfaction < 67) { planVariant++; planTweak = 0; }
   else planTweak++;
   renderPlan();
@@ -5134,8 +5140,8 @@ function planSlots(form, W, D, c, n) {
   // Each wing starts from a face of the hub (W wide, D deep, the street at y = 0): left, back or right.
   // Creativity turns it away from the others by an angle of its own (not the same on both sides);
   // the wing is then sheared, not rotated, so its end stays flat against the face: no gap, no passage.
-  const h = (i) => { const r = planRandom(planShape * 7919 + i * 104729 + 31); r(); return r(); };
-  const max = (form === "split" ? 0.6 : 0.45) * c;
+  const h = (i) => { const r = planRandom(planHash(planShape, i * 104729 + 31)); r(); return r(); };
+  const max = 0 * c;   // creativity now bends the whole plan (planWarp); a wing turned alone lost its walls
   const tilt = (i, dir) => dir * max * (0.5 + 0.5 * h(i));
   const left = { a0: Math.PI, px: -W / 2, py: D / 2, face: "left" }, right = { a0: 0, px: W / 2, py: D / 2, face: "right" }, back = { a0: Math.PI / 2, px: 0, py: D, face: "back" };
   const list = form === "l" ? [left, back] : form === "split" && n === 2 ? [left, right] : [left, back, right];
@@ -5156,7 +5162,7 @@ function planPivot(items) {
 }
 // One floor in wings: a hub (the core and a hall) and one rectangle per group, rotated about the hub.
 function planWings(F, frame, rnd, jitter) {
-  const c = planCreativity / 100;
+  const c = planShapeC / 100;
   let items = planItems(F, rnd, jitter);
   const f = doc.project.grossFactor || 1, noCirc = planNoCirc(F), core = frame.core;
   const n = { l: 2, t: 3, u: 3, court: 4, split: Math.min(3, Math.max(2, new Set(items.map((it) => it.zone)).size)) }[frame.form] || 2;
@@ -5283,7 +5289,7 @@ function planWings(F, frame, rnd, jitter) {
 // middle of the front wing (court) or of the back wing (U, its door on the court). The rooms run
 // around the ring in the order of their bubbles around the centre of the diagram.
 function planRing(F, frame, rnd, jitter) {
-  const isU = frame.form === "u", c = planCreativity / 100, f = doc.project.grossFactor || 1;
+  const isU = frame.form === "u", c = planShapeC / 100, f = doc.project.grossFactor || 1;
   let items = planItems(F, rnd, jitter);
   const core = frame.core;
   // Without a circulation in the diagram, the hub is one of the rooms; around a core, its strips join
@@ -5347,7 +5353,7 @@ function planRing(F, frame, rnd, jitter) {
   } else cells.push(pivot ? { ...pivot, poly: rectPoly(hub.x, hub.y, hub.w, hub.h) } : { room: null, key: "hall", name: "Hall", area: hub.w * hub.h, poly: rectPoly(hub.x, hub.y, hub.w, hub.h) });
   cells.push({ room: null, key: "court", name: "Cour", area: 0, court: true, poly: isU ? rectPoly(d, 0, W - 2 * d, D - d) : rectPoly(d, d, W - 2 * d, D - 2 * d) });
   // Creativity opens the U: its side wings turn out about their back corners.
-  if (isU && c > 0) {
+  if (false && isU && c > 0) {   // replaced by planWarp: a turn broke the walls between the wings
     const a = c * 0.5;
     for (const cl of cells) {
       const b = polyBox(cl.poly);
@@ -5365,7 +5371,7 @@ function planRing(F, frame, rnd, jitter) {
 // An outline wrapped around the bubbles (a metaball field read along rays from its centre), cut by a
 // power diagram whose weights are fitted so each room gets its area.
 function planFluid(F, frame, rnd, jitter) {
-  const c = planCreativity / 100, f = doc.project.grossFactor || 1;
+  const c = planShapeC / 100, f = doc.project.grossFactor || 1;
   const items = planItems(F, rnd, jitter * 0.5);
   F.rooms.filter((r) => r.vertical).forEach((r) => items.push({ room: r, key: r.id + "#0", name: r.name, area: r.area, zone: r.zone, vertical: true, mu: frame.vpos.get(r.id).mu, mt: frame.vpos.get(r.id).mt }));
   const net = items.reduce((a, it) => a + it.area, 0), gross = net * f;
@@ -5535,7 +5541,7 @@ function planScore(cells) {
 function planFormOf(floors) {
   if (planFormTry) return planFormTry;
   if (planForm !== "auto") return planForm;
-  const c = planCreativity, zones = new Set(floors.flatMap((F) => F.rooms.filter((r) => !r.vertical).map((r) => r.zone))).size;
+  const c = planShapeC, zones = new Set(floors.flatMap((F) => F.rooms.filter((r) => !r.vertical).map((r) => r.zone))).size;
   if (c < 25) return "bar";
   if (c >= 80) return "fluid";
   if (c >= 55) return "split";
@@ -5603,6 +5609,66 @@ function planAllForm() {
   planBoost = new Map(); planRound = 0;
   return best.B;
 }
+// Creativity bends the plan as one piece: its box is cut in 2 x 2 patches whose nine corners move a
+// little (more with creativity, otherwise with each shape), each patch mapped bilinearly. Every wall
+// stays a straight wall and every pair of rooms that met still meets along the same wall: doors, links
+// and the stacking of the floors are kept, no room overlaps another. The facades take angles of their
+// own, not the same on both sides; the plan is then scaled back to its area.
+// A jog: the building cut along a wall line that no room crosses, on every floor, the part on one side
+// moved forward or back. Every pair of rooms that met across that line still meets over a door width at
+// least, so doors and links are kept; no wall turns, no room is cut.
+function planJog(plans, j) {
+  const boxes = plans.map((P) => P.cells.map((cl) => ({ cl, b: polyBox(cl.poly) })));
+  const all = boxes.flat(), x0 = Math.min(...all.map((o) => o.b.x0)), x1 = Math.max(...all.map((o) => o.b.x1)), y0 = Math.min(...all.map((o) => o.b.y0)), y1 = Math.max(...all.map((o) => o.b.y1));
+  const W = x1 - x0, D = y1 - y0; if (W < 6) return;
+  const xsAll = [...new Set(all.flatMap((o) => [o.b.x0, o.b.x1]).map((x) => Math.round(x * 100) / 100))].filter((x) => x > x0 + 0.25 * W && x < x1 - 0.25 * W);
+  const clear = (x) => all.every((o) => !(o.b.x0 < x - 0.02 && o.b.x1 > x + 0.02));
+  const lines = xsAll.filter(clear);
+  if (!lines.length) return;
+  const r = planRandom(planHash(planShape, 3571)); 
+  const xs = lines[Math.floor(r() * lines.length)];
+  // The contacts across the line: each keeps a door width (1 m) after the move.
+  let room = 0.3 * D;
+  for (const list of boxes) for (const L of list) { if (Math.abs(L.b.x1 - xs) > 0.02) continue;
+    for (const R of list) { if (Math.abs(R.b.x0 - xs) > 0.02) continue;
+      const s = Math.min(L.b.y1, R.b.y1) - Math.max(L.b.y0, R.b.y0); if (s >= 1) room = Math.min(room, s - 1); } }
+  const dy = Math.sign(j) * Math.min(room, Math.abs(j) * 0.3 * D);
+  if (Math.abs(dy) < 0.8) return;
+  for (const P of plans) P.cells = P.cells.map((cl) => (polyBox(cl.poly).x0 >= xs - 0.02 ? { ...cl, poly: cl.poly.map(([x, y]) => [x, y + dy]) } : cl));
+}
+function planHash(a, b) { let h = Math.imul(a ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(b + 0x632be5ab, 0xc2b2ae35); h ^= h >>> 13; h = Math.imul(h, 0x27d4eb2f); return (h ^ (h >>> 15)) >>> 0; }
+function planWarp(plans, c) {
+  const all = plans.flatMap((P) => P.cells), pts = all.flatMap((cl) => cl.poly);
+  const x0 = Math.min(...pts.map((p) => p[0])), x1 = Math.max(...pts.map((p) => p[0])), y0 = Math.min(...pts.map((p) => p[1])), y1 = Math.max(...pts.map((p) => p[1]));
+  const W = x1 - x0, D = y1 - y0; if (W < 1 || D < 1) return;
+  const r = planRandom(planHash(planShape, 69069)); r();
+  const xm = x0 + W * (0.35 + 0.3 * r()), ym = y0 + D * (0.35 + 0.3 * r()), xs = [x0, xm, x1], ys = [y0, ym, y1];
+  const amp = 0.09 * c;
+  const P = xs.map((x) => ys.map((y) => [x + (r() * 2 - 1) * amp * W, y + (r() * 2 - 1) * amp * D]));
+  const map = ([x, y]) => {
+    const i = x <= xm ? 0 : 1, j = y <= ym ? 0 : 1;
+    const u = (x - xs[i]) / (xs[i + 1] - xs[i] || 1), v = (y - ys[j]) / (ys[j + 1] - ys[j] || 1);
+    const a = P[i][j], b = P[i + 1][j], cc = P[i + 1][j + 1], d = P[i][j + 1];
+    return [(1 - u) * (1 - v) * a[0] + u * (1 - v) * b[0] + u * v * cc[0] + (1 - u) * v * d[0], (1 - u) * (1 - v) * a[1] + u * (1 - v) * b[1] + u * v * cc[1] + (1 - u) * v * d[1]];
+  };
+  // An edge crossing a line of the grid gets a corner there, so it bends with the patches it crosses.
+  const split = (poly) => {
+    const out = [];
+    for (let k = 0; k < poly.length; k++) {
+      const p = poly[k], q = poly[(k + 1) % poly.length]; out.push(p);
+      const ts = [];
+      if ((p[0] - xm) * (q[0] - xm) < 0) ts.push((xm - p[0]) / (q[0] - p[0]));
+      if ((p[1] - ym) * (q[1] - ym) < 0) ts.push((ym - p[1]) / (q[1] - p[1]));
+      for (const t of ts.sort((m, n) => m - n)) out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
+    }
+    return out;
+  };
+  const area = (cells) => cells.reduce((a, cl) => a + Math.abs(polyArea(cl.poly)), 0);
+  const before = area(all);
+  for (const Pl of plans) Pl.cells = Pl.cells.map((cl) => ({ ...cl, poly: split(cl.poly).map(map) }));
+  const k = Math.sqrt(before / (area(plans.flatMap((Pl) => Pl.cells)) || before)), cx = (x0 + x1) / 2, cy = y0;
+  for (const Pl of plans) Pl.cells = Pl.cells.map((cl) => ({ ...cl, poly: cl.poly.map(([x, y]) => [cx + (x - cx) * k, cy + (y - cy) * k]) }));
+}
 function planAttempt() {
   const floors = planLevels().map((lv) => { const all = planRoomsOn(lv), rooms = all.filter((r) => !r.circulation); return { lv, rooms, circ: all.filter((r) => r.circulation), gross: planGross(rooms) }; }).filter((F) => F.rooms.length);
   if (!floors.length) return null;
@@ -5660,6 +5726,10 @@ function planAttempt() {
     const dx = ref[0] - c[0], dy = ref[1] - c[1];
     if (Math.hypot(dx, dy) > 0.01) P.cells = P.cells.map((cl) => ({ ...cl, poly: cl.poly.map(([x, y]) => [x + dx, y + dy]) }));
   }
+  // Creativity: the whole plan bent, never a block turned alone (planWarp).
+  const sh = planShapeOf();
+  if (form !== "fluid" && sh.jog) planJog(best.plans, sh.jog);
+  if (form !== "fluid" && sh.warp) planWarp(best.plans, sh.warp);
   // Another shape: the whole building mirrored, the street still in front.
   if (planShapeOf().mirror) for (const P of best.plans) P.cells = P.cells.map((cl) => ({ ...cl, poly: cl.poly.map(([x, y]) => [-x, y]).reverse() }));
   const where = new Map(), tol = form === "fluid" ? 1.5 : 0.5;
@@ -5803,7 +5873,7 @@ function planSvgText(B, opts = {}) {
 function planRecord(B) {
   const r2 = (v) => Math.round(v * 100) / 100, pt = ([x, y]) => [r2(x), r2(y)];
   return B.plans.map((P) => ({
-    level: P.lv.id, form: B.form, variant: planVariant, shape: planShape, tweak: planTweak, creativity: planCreativity, date: new Date().toISOString().slice(0, 10),
+    level: P.lv.id, form: B.form, variant: planVariant, shape: planShape, tweak: planTweak, creativity: planShapeC, date: new Date().toISOString().slice(0, 10),
     width: r2(P.W), depth: r2(P.D),
     rooms: P.cells.map((r) => ({ room: r.room ? r.room.id : null, name: r.name, zone: r.room ? r.room.zone : null, area: r2(Math.abs(polyArea(r.poly))), outline: r.poly.map(pt) })),
     doors: P.doors.map((d) => ({ kind: d.kind, at: pt([d.x, d.y]), width: r2(d.w), lines: planDoorLines(d).lines.map((l) => l.map(pt)) })),
@@ -6177,7 +6247,8 @@ $("jApply").onclick = () => {
 };
 $("bLink").onclick = () => setLinkMode(!linkMode);
 // Plan tab
-$("planCreat").addEventListener("input", () => { planCreativity = +$("planCreat").value; try { localStorage.setItem(STORE + ".creat", planCreativity); } catch (e) { /* nothing */ } renderPlan(); });
+// Creativity is read when Autre variante draws a new shape, never live: moving it changes nothing yet.
+$("planCreat").addEventListener("input", () => { planCreativity = +$("planCreat").value; $("planCreatV").textContent = planCreativity + " %"; try { localStorage.setItem(STORE + ".creat", planCreativity); } catch (e) { /* nothing */ } });
 $("planLotC").addEventListener("change", () => { planLot = $("planLotC").checked; try { localStorage.setItem(STORE + ".lot", planLot ? "1" : "0"); } catch (e) { /* nothing */ } renderPlan(); });
 $("planFormS").innerHTML = Object.entries(PLAN_FORMS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
 $("planFormS").addEventListener("change", () => { planForm = $("planFormS").value; try { localStorage.setItem(STORE + ".form", planForm); } catch (e) { /* nothing */ } renderPlan(); });
