@@ -94,6 +94,7 @@ table { border-collapse: collapse; }
 .plantools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
 .plantools .creat { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--ink); }
 .plantools .creat input { width: 130px; padding: 0; }
+#planIssues.bad { color: var(--danger); }
 #planBox { flex: 1; min-height: 0; padding: 10px; }
 #planBox svg { display: block; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,.12); }
 #matrix td, #matrix th { border: 1px solid var(--line); width: 30px; height: 30px; text-align: center; padding: 0; }
@@ -198,13 +199,14 @@ dialog textarea { height: 50vh; font-family: Consolas, monospace; font-size: 12p
       <div id="projectView" class="view"><div class="pad"><div class="proj panel" id="projectPanel"></div></div></div>
       <div id="planView" class="view"><div class="plantools">
         <div id="planLevels" class="seg"></div>
+        <label class="creat">Forme <select id="planFormS" style="width:auto"></select></label>
         <label class="creat">Créativité <input id="planCreat" type="range" min="0" max="100" step="5"> <span id="planCreatV"></span></label>
         <label class="creat"><input id="planLotC" type="checkbox" style="width:auto"> Terrain</label>
         <button id="planNext" title="Un autre découpage des pièces">Autre variante</button>
         <button id="planSave" class="primary" title="Garder ce plan dans le programme, pour le rapport et AutoCAD">Enregistrer le plan</button>
         <button id="planSvgB" title="Image vectorielle, pour un rapport">SVG</button>
         <button id="planDxfB" title="Polylignes et textes, pour AutoCAD">DXF</button>
-        <span id="planInfo" class="hint"></span></div>
+        <span id="planInfo" class="hint"></span><span id="planIssues" class="hint"></span></div>
         <div id="planBox"></div></div>
       <div id="sheetsView" class="view"><div class="pad">
         <p class="noprint"><button id="bPrint">Imprimer les fiches</button></p>
@@ -3240,7 +3242,7 @@ function load(d, fit = true) {
   doc = normalize(d);
   sel = null; linkFrom = null; win = null;
   // A saved plan comes back as it was: its variant and creativity.
-  if (doc.plans && doc.plans[0]) { planVariant = doc.plans[0].variant || 0; planCreativity = doc.plans[0].creativity || 0; }
+  if (doc.plans && doc.plans[0]) { planVariant = doc.plans[0].variant || 0; planCreativity = doc.plans[0].creativity || 0; if (PLAN_FORMS[doc.plans[0].form]) planForm = doc.plans[0].form; }
   if (curLevel !== "*" && !levelById(curLevel)) curLevel = firstLevel() || "*";
   if (doc.rooms.some((r) => !r.layout)) {
     // The floor of the entrance first: the stairs and elevators take their place there, then stay put on the others.
@@ -3896,16 +3898,24 @@ function linkPanel(s, l) {
 
 // ---------- schematic plan ----------
 // A plan computed from the diagram, without AI, to see the size of the building and how its rooms
-// meet. Each floor is a rectangle of its gross area (shaped by the buildable envelope of the site),
-// the stairs and elevators a core at the same place on every floor, the rest cut into one rectangle
-// per room (slicing, as a treemap) in the order of the bubbles: a room left of another in the
-// diagram stays left of it, public rooms stay on the street side. Several cuts are tried and the
-// one that best keeps the links is kept; doors and openings follow the links. Creativity steps
-// the facades, then bends the whole plan into arcs. Plan coordinates are metres: x along the
-// street, y from the street toward the back.
+// meet. Plan coordinates are metres: x along the street, y from the street toward the back.
+// The form (parti) of the building is a choice: a bar, wings in L, T or U, around a court, split
+// into pavilions, or fluid. Every form ends in the same cells (one polygon per room), so the doors,
+// the score of the links, the drawing and the exports work alike for all of them.
+// - Bar: each floor a rectangle of its gross area shaped by the site, the stairs and elevators a
+//   core at the same place on every floor, the rest cut into rectangles (slicing, as a treemap) in
+//   the order of the bubbles.
+// - Wings (L, T, U, court, split): the rooms grouped by zone, one wing per group, joined at a hub
+//   that holds the core; creativity opens the angles between the wings and detaches them.
+// - Fluid: an outline wrapped around the bubbles (metaballs), cut by a weighted Voronoi diagram
+//   (power diagram) whose weights are fitted so each room gets its area; creativity makes the
+//   outline looser and the cells freer.
+// Several cuts are tried and the one that keeps the most links is kept.
 const PLAN_TRIES = 24;
+const PLAN_FORMS = { auto: "Auto", bar: "Barre", l: "En L", t: "En T", u: "En U", court: "Cour", split: "Éclaté", fluid: "Fluide" };
 let planVariant = 0;
 let planCreativity = 0;          // 0 to 100
+let planForm = "auto";
 let planLot = true;              // the lot and its setbacks drawn around the plan
 
 function planRandom(seed) { let s = (seed >>> 0) || 1; return () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296); }
@@ -3916,124 +3926,93 @@ function planRoomsOn(lv) {
   return rooms.filter((r) => !(r.exterior && (r.zone === "outdoor" || (r.zone === "parking" && (lv.elevation || 0) >= 0))));
 }
 // Position of a bubble seen from the street: u along it, t away from it.
-function planUT(p) { const s = streetVector(); return { u: p.x * s.y - p.y * s.x, t: -(p.x * s.x + p.y * s.y) }; }
+function planUT(p) { const s = streetVector(); p = p || { x: 0, y: 0 }; return { u: p.x * s.y - p.y * s.x, t: -(p.x * s.x + p.y * s.y) }; }
 function planGross(rooms) { const f = doc.project.grossFactor || 1; return rooms.filter((r) => !r.vertical).reduce((a, r) => a + r.area * (r.count || 1) * (r.exterior ? 1 : f), 0); }
 
-// The frame shared by every floor: width, the core of stairs and elevators, the entrance floor.
-function planFrame(floors) {
-  const above = floors.filter((F) => (F.lv.elevation || 0) >= 0);
-  const verticals = doc.rooms.filter((r) => r.vertical && floors.some((F) => F.rooms.includes(r)));
-  const coreArea = verticals.reduce((a, r) => a + r.area, 0);
-  const G = Math.max(1, ...(above.length ? above : floors).map((F) => F.gross + coreArea));
-  const c = siteCalc();
-  let W;
-  if (c.w > 0 && c.d > 0) { W = Math.sqrt(G * c.w / c.d); if (G / W > c.d) W = G / c.d; W = Math.min(W, c.w); }
-  else W = Math.sqrt(G * 1.4);
-  W = Math.max(4, Math.round(W * 10) / 10);
-  const entry = doc.rooms.find((r) => r.isEntrance && !r.vertical);
-  const F0 = floors.find((F) => entry && F.rooms.includes(entry)) || above[0] || floors[0];
-  const D0 = (F0.gross + coreArea) / W;
-  let core = null;
-  if (verticals.length) {
-    const cd = Math.max(2.4, ...verticals.map((r) => Math.sqrt(r.area)));
-    const list = verticals.map((r) => ({ r, ...planUT(r.layout || { x: 0, y: 0 }) })).sort((a, b) => a.u - b.u);
-    const cw = list.reduce((a, v) => a + v.r.area / cd, 0);
-    const pts = F0.rooms.map((r) => planUT(r.layout || { x: 0, y: 0 }));
-    const u0 = Math.min(...pts.map((p) => p.u)), u1 = Math.max(...pts.map((p) => p.u));
-    const t0 = Math.min(...pts.map((p) => p.t)), t1 = Math.max(...pts.map((p) => p.t));
-    const mu = list.reduce((a, v) => a + v.u, 0) / list.length, mt = list.reduce((a, v) => a + v.t, 0) / list.length;
-    const cx = Math.min(Math.max(((mu - u0) / (u1 - u0 || 1)) * W, cw / 2), W - cw / 2);
-    const cy = Math.min(Math.max(((mt - t0) / (t1 - t0 || 1)) * D0, cd / 2), Math.max(cd / 2, D0 - cd / 2));
-    // A core close to a facade goes against it: no strip too narrow to use between them.
-    let x = Math.max(0, cx - cw / 2), y = cy - cd / 2;
-    if (x < 2.5) x = 0;
-    if (W - (x + cw) < 2.5) x = Math.max(0, W - cw);
-    if (y < 2.5) y = 0;
-    const cy0 = y;
-    core = { x0: x, y0: cy0, x1: Math.min(W, x + cw), y1: cy0 + cd, slots: list.map((v) => { const w = v.r.area / cd, s = { r: v.r, x0: x, x1: x + w }; x += w; return s; }) };
+// ---------- plan: geometry ----------
+const rectPoly = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+function polyArea(P) { let a = 0; for (let i = 0; i < P.length; i++) { const [x1, y1] = P[i], [x2, y2] = P[(i + 1) % P.length]; a += x1 * y2 - x2 * y1; } return a / 2; }
+function polyCentroid(P) {
+  let a = 0, cx = 0, cy = 0;
+  for (let i = 0; i < P.length; i++) { const [x1, y1] = P[i], [x2, y2] = P[(i + 1) % P.length], k = x1 * y2 - x2 * y1; a += k; cx += (x1 + x2) * k; cy += (y1 + y2) * k; }
+  if (Math.abs(a) < 1e-9) return P.reduce((s, p) => [s[0] + p[0] / P.length, s[1] + p[1] / P.length], [0, 0]);
+  return [cx / (3 * a), cy / (3 * a)];
+}
+function polyInside(P, x, y) {
+  let inside = false;
+  for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+    const [xi, yi] = P[i], [xj, yj] = P[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
   }
-  return { W, D0, core };
+  return inside;
+}
+function polyBox(P) { const xs = P.map((p) => p[0]), ys = P.map((p) => p[1]); return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) }; }
+function rotateAbout(P, [px, py], a) { const c = Math.cos(a), s = Math.sin(a); return P.map(([x, y]) => [px + (x - px) * c - (y - py) * s, py + (x - px) * s + (y - py) * c]); }
+// Keeps the part of a polygon where a*x + b*y <= c (Sutherland-Hodgman).
+function clipHalf(P, a, b, c) {
+  const out = [], inside = ([x, y]) => a * x + b * y <= c + 1e-9;
+  for (let i = 0; i < P.length; i++) {
+    const p = P[i], q = P[(i + 1) % P.length], ip = inside(p), iq = inside(q);
+    if (ip) out.push(p);
+    if (ip !== iq) { const t = (c - a * p[0] - b * p[1]) / (a * (q[0] - p[0]) + b * (q[1] - p[1])); out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]); }
+  }
+  return out;
+}
+// Chaikin: corners cut, a closed polygon made smooth.
+function chaikin(P, n) { for (let k = 0; k < n; k++) { const Q = []; for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length]; Q.push([0.75 * p[0] + 0.25 * q[0], 0.75 * p[1] + 0.25 * q[1]], [0.25 * p[0] + 0.75 * q[0], 0.25 * p[1] + 0.75 * q[1]]); } P = Q; } return P; }
+// The longest stretch of wall two polygons share, when it is at least a door wide.
+function planShared(A, B) {
+  let best = null;
+  for (let i = 0; i < A.length; i++) {
+    const p = A[i], q = A[(i + 1) % A.length], dx = q[0] - p[0], dy = q[1] - p[1], L = Math.hypot(dx, dy);
+    if (L < 0.9) continue;
+    const tx = dx / L, ty = dy / L;
+    for (let j = 0; j < B.length; j++) {
+      const r = B[j], s = B[(j + 1) % B.length];
+      const d1 = (r[0] - p[0]) * -ty + (r[1] - p[1]) * tx, d2 = (s[0] - p[0]) * -ty + (s[1] - p[1]) * tx;
+      if (Math.abs(d1) > 0.03 || Math.abs(d2) > 0.03) continue;
+      const u1 = (r[0] - p[0]) * tx + (r[1] - p[1]) * ty, u2 = (s[0] - p[0]) * tx + (s[1] - p[1]) * ty;
+      const a = Math.max(0, Math.min(u1, u2)), b = Math.min(L, Math.max(u1, u2));
+      if (b - a >= 0.9 && (!best || b - a > best.len)) best = { len: b - a, x0: p[0] + tx * a, y0: p[1] + ty * a, x1: p[0] + tx * b, y1: p[1] + ty * b, tx, ty };
+    }
+  }
+  return best;
+}
+// Edges of a cell no other cell shares: its facades.
+function planFacades(cell, cells) {
+  const out = [];
+  const P = cell.poly;
+  for (let i = 0; i < P.length; i++) {
+    const p = P[i], q = P[(i + 1) % P.length], L = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    if (L < 1.2) continue;
+    const seg = [p, q];
+    if (cells.some((o) => o !== cell && planShared(seg, o.poly))) continue;
+    out.push({ x0: p[0], y0: p[1], x1: q[0], y1: q[1], len: L, tx: (q[0] - p[0]) / L, ty: (q[1] - p[1]) / L });
+  }
+  return out;
 }
 
-// One floor laid out: rectangles of the rooms, of the circulation and of the core.
-function planFloor(F, frame, rnd, jitter) {
-  const { core } = frame;
-  const coreArea = core ? (core.x1 - core.x0) * (core.y1 - core.y0) : 0;
-  // A floor below ground much larger than the others (a parking) spreads wider, under the lot.
-  let W = frame.W;
-  const area = F.gross + coreArea;
-  if ((F.lv.elevation || 0) < 0 && area > frame.W * frame.D0 * 1.3) {
-    const c = siteCalc(), site = doc.site || {};
-    W = Math.max(frame.W, Math.sqrt(area * frame.W / frame.D0));
-    if (site.frontage) W = Math.min(W, site.frontage);
-    W = Math.round(W * 10) / 10;
-  }
-  let D = area / W;
-  if (core) D = Math.max(D, core.y1);
-  D = Math.max(D, 3);
-  // Items: each room once per count, placed by its bubble.
-  const pts = F.rooms.map((r) => planUT(r.layout || { x: 0, y: 0 }));
+// ---------- plan: items ----------
+// The rooms of a floor as items to place: each room once per count, its bubble seen from the street
+// and scaled to the floor (mu across, mt in depth, 0 to 1), the entrance always on the street.
+function planItems(F, rnd, jitter) {
+  const pts = F.rooms.map((r) => planUT(r.layout));
   const u0 = Math.min(...pts.map((p) => p.u)), u1 = Math.max(...pts.map((p) => p.u));
   const t0 = Math.min(...pts.map((p) => p.t)), t1 = Math.max(...pts.map((p) => p.t));
   const items = [];
   F.rooms.forEach((r, i) => {
     if (r.vertical) return;
     const n = r.count || 1;
-    for (let k = 0; k < n; k++) items.push({ room: r, key: r.id + "#" + k, name: r.name, area: r.area,
-      mu: ((pts[i].u - u0) / (u1 - u0 || 1)) * W + (rnd() - 0.5) * jitter * W + k * 0.01,
-      // The entrance always opens on the street.
-      mt: r.isEntrance ? -D : ((pts[i].t - t0) / (t1 - t0 || 1)) * D + (rnd() - 0.5) * jitter * D });
+    for (let k = 0; k < n; k++) items.push({ room: r, key: r.id + "#" + k, name: r.name, area: r.area, zone: r.zone,
+      mu: (pts[i].u - u0) / (u1 - u0 || 1) + (rnd() - 0.5) * jitter + k * 0.001,
+      mt: r.isEntrance ? -1 : (pts[i].t - t0) / (t1 - t0 || 1) + (rnd() - 0.5) * jitter });
   });
-  const used = items.reduce((a, it) => a + it.area, 0);
-  const circ = W * D - coreArea - used;
-  if (circ > 0.5) items.push({ room: null, key: "circulation", name: "Circulation", area: circ,
-    mu: core ? (core.x0 + core.x1) / 2 : W / 2, mt: core ? (core.y0 + core.y1) / 2 : D / 2 });
-  // Free rectangles around the core.
-  let free = [{ x: 0, y: 0, w: W, h: D, side: "all" }];
-  if (core) free = [
-    { x: 0, y: 0, w: core.x0, h: D, side: "left" },
-    { x: core.x0, y: 0, w: core.x1 - core.x0, h: core.y0, side: "front" },
-    { x: core.x0, y: core.y1, w: core.x1 - core.x0, h: D - core.y1, side: "back" },
-    { x: core.x1, y: 0, w: W - core.x1, h: D, side: "right" }].filter((r) => r.w * r.h > 0.5);
-  // Items go to the free rectangles in order along the street (front and back of the core by depth).
-  const groups = free.map(() => []);
-  const cap = free.map((r) => r.w * r.h), total = cap.reduce((a, b) => a + b, 0);
-  const scale = total / (items.reduce((a, it) => a + it.area, 0) || 1);
-  const sorted = [...items].sort((a, b) => a.mu - b.mu);
-  const mid = free.map((r, i) => (r.side === "front" || r.side === "back" ? i : -1)).filter((i) => i >= 0);
-  // Bands along the street: left, middle (front and back together), right.
-  const bands = [];
-  for (let i = 0; i < free.length; i++) {
-    if (mid.includes(i)) { if (!bands.some((b) => b.mid)) bands.push({ mid: true, idx: mid, cap: mid.reduce((a, j) => a + cap[j], 0) }); }
-    else bands.push({ mid: false, idx: [i], cap: cap[i] });
-  }
-  let acc = 0, b = 0, bandEnd = bands[0].cap;
-  const bandItems = bands.map(() => []);
-  for (const it of sorted) {
-    const a = it.area * scale, m = acc + a / 2;
-    while (b < bands.length - 1 && m > bandEnd) { b++; bandEnd += bands[b].cap; }
-    bandItems[b].push(it); acc += a;
-  }
-  bands.forEach((band, i) => {
-    if (!band.mid || band.idx.length === 1) { groups[band.idx[0]].push(...bandItems[i]); return; }
-    const [fi, bi] = free[band.idx[0]].side === "front" ? band.idx : [...band.idx].reverse();
-    let c2 = 0;
-    for (const it of [...bandItems[i]].sort((x, y) => x.mt - y.mt)) { const a = it.area * scale; (c2 + a / 2 <= cap[fi] ? groups[fi] : groups[bi]).push(it); c2 += a; }
-  });
-  const rects = [];
-  free.forEach((r, i) => {
-    if (groups[i].length) planSlice(r, groups[i], rnd, rects);
-    else rects.push({ room: null, key: "void-" + i, name: "Circulation", area: r.w * r.h, x: r.x, y: r.y, w: r.w, h: r.h });
-  });
-  if (core) for (const s of core.slots) {
-    const here = F.rooms.includes(s.r);
-    rects.push({ room: here ? s.r : null, key: here ? s.r.id + "#0" : "shaft-" + s.r.id, name: here ? s.r.name : "Vide", area: s.r.area, x: s.x0, y: core.y0, w: s.x1 - s.x0, h: core.y1 - core.y0, shaft: !here });
-  }
-  return { lv: F.lv, W, D, rects };
+  return items;
 }
 // Cuts a rectangle among its items, areas kept in proportion, across its longer side.
 function planSlice(rect, items, rnd, out) {
-  if (items.length === 1) { out.push({ ...items[0], x: rect.x, y: rect.y, w: rect.w, h: rect.h }); return; }
+  if (!items.length) return;
+  if (items.length === 1) { out.push({ ...items[0], poly: rectPoly(rect.x, rect.y, rect.w, rect.h) }); return; }
   const across = rect.w >= rect.h, key = across ? "mu" : "mt";
   const list = [...items].sort((a, b) => a[key] - b[key]);
   const total = list.reduce((a, it) => a + it.area, 0);
@@ -4053,156 +4032,539 @@ function planSlice(rect, items, rnd, out) {
   planSlice(r1, list.slice(0, k), rnd, out);
   planSlice(r2, list.slice(k), rnd, out);
 }
-// The wall two rectangles share, when it is at least a door wide.
-function planShared(a, b) {
-  const e = 0.01;
-  if (Math.abs(a.x + a.w - b.x) < e || Math.abs(b.x + b.w - a.x) < e) {
-    const x = Math.abs(a.x + a.w - b.x) < e ? b.x : a.x, y0 = Math.max(a.y, b.y), y1 = Math.min(a.y + a.h, b.y + b.h);
-    if (y1 - y0 >= 0.9) return { x0: x, y0, x1: x, y1, len: y1 - y0, vertical: true };
-  }
-  if (Math.abs(a.y + a.h - b.y) < e || Math.abs(b.y + b.h - a.y) < e) {
-    const y = Math.abs(a.y + a.h - b.y) < e ? b.y : a.y, x0 = Math.max(a.x, b.x), x1 = Math.min(a.x + a.w, b.x + b.w);
-    if (x1 - x0 >= 0.9) return { x0, y0: y, x1, y1: y, len: x1 - x0, vertical: false };
-  }
-  return null;
+// Stairs and elevators side by side: their slots, a core of depth cd.
+function planCoreSlots(verticals) {
+  const cd = Math.max(2.4, ...verticals.map((r) => Math.sqrt(r.area)));
+  const list = verticals.map((r) => ({ r, u: planUT(r.layout).u })).sort((a, b) => a.u - b.u);
+  let x = 0;
+  const slots = list.map((v) => { const w = v.r.area / cd, s = { r: v.r, x0: x, x1: x + w }; x += w; return s; });
+  return { cd, cw: x, slots };
 }
-const PLAN_HALLS = /circulation|corridor|couloir|palier|hall|vestibule|landing|lobby|entr[ée]e|entry/i;
-// Doors and openings: along the links first, then one to the circulation for a room still closed.
-function planDoors(P) {
-  const doors = [], rects = P.rects.filter((r) => !r.shaft), byRoom = new Map();
-  for (const r of rects) if (r.room) (byRoom.get(r.room.id) || byRoom.set(r.room.id, []).get(r.room.id)).push(r);
+function planCoreCells(F, core, ox, oy) {
+  return core.slots.map((s) => {
+    const here = F.rooms.includes(s.r);
+    return { room: here ? s.r : null, key: here ? s.r.id + "#0" : "shaft-" + s.r.id, name: here ? s.r.name : "Vide", area: s.r.area, shaft: !here, poly: rectPoly(ox + s.x0, oy, s.x1 - s.x0, core.cd) };
+  });
+}
+
+// ---------- plan: the bar ----------
+function planBarFrame(floors, verticals) {
+  const above = floors.filter((F) => (F.lv.elevation || 0) >= 0);
+  const coreArea = verticals.reduce((a, r) => a + r.area, 0);
+  const G = Math.max(1, ...(above.length ? above : floors).map((F) => F.gross + coreArea));
+  const c = siteCalc();
+  let W;
+  if (c.w > 0 && c.d > 0) { W = Math.sqrt(G * c.w / c.d); if (G / W > c.d) W = G / c.d; W = Math.min(W, c.w); }
+  else W = Math.sqrt(G * 1.4);
+  W = Math.max(4, Math.round(W * 10) / 10);
+  const entry = doc.rooms.find((r) => r.isEntrance && !r.vertical);
+  const F0 = floors.find((F) => entry && F.rooms.includes(entry)) || above[0] || floors[0];
+  const D0 = (F0.gross + coreArea) / W;
+  let core = null;
+  if (verticals.length) {
+    core = planCoreSlots(verticals);
+    const pts = F0.rooms.map((r) => planUT(r.layout));
+    const u0 = Math.min(...pts.map((p) => p.u)), u1 = Math.max(...pts.map((p) => p.u));
+    const t0 = Math.min(...pts.map((p) => p.t)), t1 = Math.max(...pts.map((p) => p.t));
+    const vs = verticals.map((r) => planUT(r.layout));
+    const mu = vs.reduce((a, v) => a + v.u, 0) / vs.length, mt = vs.reduce((a, v) => a + v.t, 0) / vs.length;
+    const cx = ((mu - u0) / (u1 - u0 || 1)) * W, cy = ((mt - t0) / (t1 - t0 || 1)) * D0;
+    // A core close to a facade goes against it: no strip too narrow to use between them.
+    let x = Math.min(Math.max(0, cx - core.cw / 2), Math.max(0, W - core.cw)), y = Math.max(0, cy - core.cd / 2);
+    if (x < 2.5) x = 0;
+    if (W - (x + core.cw) < 2.5) x = Math.max(0, W - core.cw);
+    if (y < 2.5) y = 0;
+    Object.assign(core, { x0: x, y0: y, x1: Math.min(W, x + core.cw), y1: y + core.cd });
+  }
+  return { W, D0, core };
+}
+function planBar(F, frame, rnd, jitter) {
+  const { core } = frame;
+  const coreArea = core ? (core.x1 - core.x0) * (core.y1 - core.y0) : 0;
+  // A floor below ground much larger than the others (a parking) spreads wider, under the lot.
+  let W = frame.W;
+  const area = F.gross + coreArea;
+  if ((F.lv.elevation || 0) < 0 && area > frame.W * frame.D0 * 1.3) {
+    W = Math.max(frame.W, Math.sqrt(area * frame.W / frame.D0));
+    if (doc.site && doc.site.frontage) W = Math.min(W, doc.site.frontage);
+    W = Math.round(W * 10) / 10;
+  }
+  let D = Math.max(area / W, core ? core.y1 : 0, 3);
+  const items = planItems(F, rnd, jitter).map((it) => ({ ...it, mu: it.mu * W, mt: it.mt * D }));
+  const circ = W * D - coreArea - items.reduce((a, it) => a + it.area, 0);
+  if (circ > 0.5) items.push({ room: null, key: "circulation", name: "Circulation", area: circ, mu: core ? (core.x0 + core.x1) / 2 : W / 2, mt: core ? (core.y0 + core.y1) / 2 : D / 2 });
+  let free = [{ x: 0, y: 0, w: W, h: D, side: "all" }];
+  if (core) free = [
+    { x: 0, y: 0, w: core.x0, h: D, side: "left" },
+    { x: core.x0, y: 0, w: core.x1 - core.x0, h: core.y0, side: "front" },
+    { x: core.x0, y: core.y1, w: core.x1 - core.x0, h: D - core.y1, side: "back" },
+    { x: core.x1, y: 0, w: W - core.x1, h: D, side: "right" }].filter((r) => r.w * r.h > 0.5);
+  // Items go to the free rectangles in order along the street (front and back of the core by depth).
+  const cap = free.map((r) => r.w * r.h), total = cap.reduce((a, b) => a + b, 0);
+  const scale = total / (items.reduce((a, it) => a + it.area, 0) || 1);
+  const mid = free.map((r, i) => (r.side === "front" || r.side === "back" ? i : -1)).filter((i) => i >= 0);
+  const bands = [];
+  for (let i = 0; i < free.length; i++) {
+    if (mid.includes(i)) { if (!bands.some((b) => b.mid)) bands.push({ mid: true, idx: mid, cap: mid.reduce((a, j) => a + cap[j], 0) }); }
+    else bands.push({ mid: false, idx: [i], cap: cap[i] });
+  }
+  const groups = free.map(() => []), bandItems = bands.map(() => []);
+  let acc = 0, b = 0, bandEnd = bands[0].cap;
+  for (const it of [...items].sort((x, y) => x.mu - y.mu)) {
+    const a = it.area * scale, m = acc + a / 2;
+    while (b < bands.length - 1 && m > bandEnd) { b++; bandEnd += bands[b].cap; }
+    bandItems[b].push(it); acc += a;
+  }
+  bands.forEach((band, i) => {
+    if (!band.mid || band.idx.length === 1) { groups[band.idx[0]].push(...bandItems[i]); return; }
+    const [fi, bi] = free[band.idx[0]].side === "front" ? band.idx : [...band.idx].reverse();
+    let c2 = 0;
+    for (const it of [...bandItems[i]].sort((x, y) => x.mt - y.mt)) { const a = it.area * scale; (c2 + a / 2 <= cap[fi] ? groups[fi] : groups[bi]).push(it); c2 += a; }
+  });
+  const cells = [];
+  free.forEach((r, i) => {
+    if (groups[i].length) planSlice(r, groups[i], rnd, cells);
+    else cells.push({ room: null, key: "void-" + i, name: "Circulation", area: r.w * r.h, poly: rectPoly(r.x, r.y, r.w, r.h) });
+  });
+  if (core) cells.push(...planCoreCells(F, core, core.x0, core.y0));
+  return cells;
+}
+
+// ---------- plan: wings ----------
+// Groups of rooms for the wings: by zone, the small ones joined to the zone they link to most,
+// then merged or split to the number of wings of the form.
+function planGroups(items, n) {
+  const by = new Map();
+  for (const it of items) { const k = it.zone || "-"; (by.get(k) || by.set(k, []).get(k)).push(it); }
+  let groups = [...by.values()];
+  const area = (g) => g.reduce((a, it) => a + it.area, 0), total = area(items) || 1;
+  const links = (g, h) => doc.links.filter((l) => l.relation !== "avoid" && ((g.some((x) => x.room && x.room.id === l.a) && h.some((x) => x.room && x.room.id === l.b)) || (g.some((x) => x.room && x.room.id === l.b) && h.some((x) => x.room && x.room.id === l.a)))).length;
+  const merge = () => {
+    groups.sort((a, b) => area(a) - area(b));
+    const g = groups.shift();
+    let best = 0;
+    groups.forEach((h, i) => { if (links(g, h) > links(g, groups[best])) best = i; });
+    groups[best] = groups[best].concat(g);
+  };
+  while (groups.length > 1 && (groups.length > n || area([...groups].sort((a, b) => area(a) - area(b))[0]) < total * 0.12)) merge();
+  while (groups.length < n) {
+    groups.sort((a, b) => area(b) - area(a));
+    const g = groups.shift();
+    if (g.length < 2) { groups.unshift(g); break; }
+    const s = [...g].sort((a, b) => a.mu - b.mu), half = area(g) / 2;
+    let acc = 0, k = 0;
+    while (k < s.length - 1 && acc + s[k].area <= half) acc += s[k++].area;
+    k = Math.max(1, k);
+    groups.push(s.slice(0, k), s.slice(k));
+  }
+  // Left to right as in the diagram.
+  const mu = (g) => g.reduce((a, it) => a + it.mu * it.area, 0) / (area(g) || 1);
+  return groups.sort((a, b) => mu(a) - mu(b));
+}
+// The wing slots of a form around a hub of side s at the origin (front centre of the hub at x = 0,
+// y = 0): each a direction (angle from +x toward the back) and the point of the hub it starts from.
+// c (0 to 1) opens the angles; the slots are given left to right.
+function planSlots(form, s, c) {
+  const open = c * 0.6;                                       // up to about 35 degrees more
+  const S = (deg, px, py) => ({ a: (deg * Math.PI) / 180, px, py });
+  switch (form) {
+    case "l": return [S(180 - 0, -s / 2, s / 2), S(90 + open * 57, 0, s)].map((x, i) => (i === 0 ? { ...x, a: Math.PI + open } : x));
+    case "t": return [{ ...S(180, -s / 2, s / 2), a: Math.PI + open }, S(90, 0, s), { ...S(0, s / 2, s / 2), a: -open }];
+    case "u": return [{ ...S(90, -s / 2, s), a: Math.PI / 2 + open }, S(90, 0, s), { ...S(90, s / 2, s), a: Math.PI / 2 - open }];
+    case "court": return [{ ...S(180, -s / 2, s / 2), a: Math.PI }, S(90, 0, s), { ...S(0, s / 2, s / 2), a: 0 }, S(90, 0, s)];
+    default: {                                                // split: a fan of wings behind the hub
+      return null;
+    }
+  }
+}
+// One floor in wings: a hub (the core and a hall) and one rectangle per group, rotated about the hub.
+function planWings(F, frame, rnd, jitter) {
+  const c = planCreativity / 100;
+  const items = planItems(F, rnd, jitter);
+  const f = doc.project.grossFactor || 1;
+  const n = { l: 2, t: 3, u: 3, court: 4, split: Math.min(5, Math.max(2, new Set(items.map((it) => it.zone)).size)) }[frame.form] || 2;
+  const groups = planGroups(items, n);
+  const core = frame.core;
+  const area = (g) => g.reduce((a, it) => a + it.area, 0);
+  // Each wing: its rooms, a corridor share, a depth of one or two rooms.
+  const wings = groups.map((g) => {
+    const A = area(g) * f;
+    const d = Math.max(4.2, Math.min(frame.unitDepth, Math.sqrt(A / 2.4)));
+    return { g, A, d, L: A / d };
+  });
+  const s = frame.hub;
+  const gap = c > 0.35 ? (c - 0.35) * 6 : 0;                 // detached pavilions past a third
+  // Slots: fixed forms, or a fan for the split form.
+  let slots = planSlots(frame.form, s, c);
+  if (!slots) {
+    const k = wings.length, spread = Math.PI * (0.55 + 0.45 * c);
+    slots = wings.map((w, i) => {
+      const a = Math.PI + (k === 1 ? -Math.PI / 2 : -(Math.PI - spread) / 2 - (spread * i) / (k - 1));
+      return { a, px: (Math.cos(a) * s) / 2, py: s / 2 + (Math.sin(a) * s) / 2 };
+    });
+  }
+  // Groups to slots: the court and the U keep their back wing for the largest group.
+  let order = wings.map((w, i) => i);
+  if ((frame.form === "u" || frame.form === "t" || frame.form === "court") && wings.length >= 3) {
+    const big = wings.reduce((bi, w, i) => (w.A > wings[bi].A ? i : bi), 0);
+    order = order.filter((i) => i !== big); order.splice(1, 0, big);
+  }
+  const cells = [];
+  // The hub: the core at the back, a hall in front.
+  const hubArea = s * s, coreW = core ? core.cw : 0, coreD = core ? core.cd : 0;
+  const hx = -s / 2;
+  if (core) cells.push(...planCoreCells(F, core, -core.cw / 2, s - core.cd));
+  const hallPoly = core ? null : rectPoly(hx, 0, s, s);
+  if (core) {
+    // Hall: the hub less the core, as up to three rectangles.
+    const parts = [[hx, 0, s, s - coreD], [hx, s - coreD, (s - coreW) / 2, coreD], [coreW / 2, s - coreD, (s - coreW) / 2, coreD]].filter(([, , w, h]) => w > 0.3 && h > 0.3);
+    parts.forEach(([x, y, w, h], i) => cells.push({ room: null, key: "hall-" + i, name: i ? "Circulation" : "Hall", area: w * h, poly: rectPoly(x, y, w, h) }));
+  } else cells.push({ room: null, key: "hall", name: "Hall", area: hubArea, poly: hallPoly });
+  order.forEach((wi, k) => {
+    const w = wings[wi], slot = slots[Math.min(k, slots.length - 1)];
+    if (!w) return;
+    // The wing in its own frame: along +x from the hub face, depth centred on its axis.
+    const L = w.L, d = w.d;
+    const local = [];
+    const its = w.g.map((it) => ({ ...it }));
+    // Along the wing: rooms near the hub first when they link to the hall or the entrance.
+    const mus = its.map((it) => it.mu), mts = its.map((it) => it.mt);
+    const m0 = Math.min(...mus), m1 = Math.max(...mus), t0 = Math.min(...mts), t1 = Math.max(...mts);
+    const leftward = Math.cos(slot.a) < -0.3;
+    for (const it of its) {
+      const along = (it.mu - m0) / (m1 - m0 || 1);
+      it.mu = (leftward ? 1 - along : along) * L;
+      it.mt = ((it.mt - t0) / (t1 - t0 || 1)) * d;
+      if (it.room && it.room.isEntrance) it.mu = -1;
+    }
+    const corridor = L * d - its.reduce((a, it) => a + it.area, 0);
+    if (corridor > 0.5) its.push({ room: null, key: "corr-" + k, name: "Circulation", area: corridor, mu: 0, mt: d / 2 });
+    planSlice({ x: gap, y: -d / 2, w: L, h: d }, its, rnd, local);
+    if (gap > 0.3) local.push({ room: null, key: "link-" + k, name: "Passerelle", area: gap * 2, poly: rectPoly(0, -1, gap, 2) });
+    const ca = Math.cos(slot.a), sa = Math.sin(slot.a);
+    for (const cl of local) cells.push({ ...cl, poly: cl.poly.map(([x, y]) => [slot.px + x * ca - y * sa, slot.py + x * sa + y * ca]) });
+  });
+  return cells;
+}
+
+// ---------- plan: court and U ----------
+// A ring of wings around a court (U: the ring open on the street). The hub, with the core, sits in the
+// middle of the front wing (court) or of the back wing (U, its door on the court). The rooms run
+// around the ring in the order of their bubbles around the centre of the diagram.
+function planRing(F, frame, rnd, jitter) {
+  const isU = frame.form === "u", c = planCreativity / 100, f = doc.project.grossFactor || 1;
+  const items = planItems(F, rnd, jitter);
+  const core = frame.core;
+  let d = Math.max(frame.unitDepth * 0.8, core ? core.cd + 1.5 : 0, 4.5);
+  const hubW = Math.max(4, core ? core.cw + 1 : 0);
+  const A = items.reduce((a, it) => a + it.area, 0) * f + hubW * d;
+  // Outer W x D, W = 1.2 D: the ring (court: 4 bands, U: 3) holds A.
+  let D = isU ? (A + 2 * d * d) / (3.4 * d) : (A + 4 * d * d) / (4.4 * d);
+  let W = 1.2 * D;
+  if (W - 2 * d < 2 || D - (isU ? d : 2 * d) < 2) { D = Math.sqrt(A / 1.2); W = 1.2 * D; d = Math.min(d, D / 3); }
+  // The bands in path order from the hub, each with the direction the path runs along it.
+  const bands = isU
+    ? [{ x: 0, y: D - d, w: (W - hubW) / 2, h: d, dir: "-x" }, { x: 0, y: 0, w: d, h: D - d, dir: "-y" }, { x: W - d, y: 0, w: d, h: D - d, dir: "+y" }, { x: (W + hubW) / 2, y: D - d, w: (W - hubW) / 2, h: d, dir: "-x" }]
+    : [{ x: 0, y: 0, w: (W - hubW) / 2, h: d, dir: "-x" }, { x: 0, y: d, w: d, h: D - 2 * d, dir: "+y" }, { x: 0, y: D - d, w: W, h: d, dir: "+x" }, { x: W - d, y: d, w: d, h: D - 2 * d, dir: "-y" }, { x: (W + hubW) / 2, y: 0, w: (W - hubW) / 2, h: d, dir: "-x" }];
+  const hub = isU ? { x: (W - hubW) / 2, y: D - d, w: hubW, h: d } : { x: (W - hubW) / 2, y: 0, w: hubW, h: d };
+  // Items in path order: the angle of their bubble around the centre, starting beside the hub.
+  const start = isU ? Math.PI / 2 : -Math.PI / 2;
+  const ang = (it) => { let a = Math.atan2(it.mt - 0.5, -(it.mu - 0.5)); a = isU ? start - a : a - start; while (a < 0) a += 2 * Math.PI; while (a >= 2 * Math.PI) a -= 2 * Math.PI; return a; };
+  const list = [...items].sort((a, b) => ang(a) - ang(b));
+  const cap = bands.map((b) => b.w * b.h), total = cap.reduce((a, b) => a + b, 0);
+  const scale = total / (list.reduce((a, it) => a + it.area, 0) || 1);
+  const groups = bands.map(() => []);
+  let acc = 0, bi = 0, end = cap[0];
+  for (const it of list) {
+    const a = it.area * scale, m = acc + a / 2;
+    while (bi < bands.length - 1 && m > end) { bi++; end += cap[bi]; }
+    groups[bi].push(it); acc += a;
+  }
+  const cells = [];
+  bands.forEach((b, i) => {
+    // Along the band in path order.
+    const n = groups[i].length, at = (k) => (b.dir[0] === "+" ? k + 0.5 : n - k - 0.5) / n;
+    const its = groups[i].map((it, k) => ({ ...it, mu: b.dir[1] === "x" ? b.x + at(k) * b.w : b.x + b.w / 2, mt: b.dir[1] === "y" ? b.y + at(k) * b.h : b.y + b.h / 2 }));
+    if (its.length) planSlice(b, its, rnd, cells);
+    else cells.push({ room: null, key: "ring-" + i, name: "Circulation", area: b.w * b.h, poly: rectPoly(b.x, b.y, b.w, b.h) });
+  });
+  if (core) {
+    const cx = hub.x + (hub.w - core.cw) / 2, cy = isU ? hub.y + hub.h - core.cd : hub.y + hub.h - core.cd;
+    cells.push(...planCoreCells(F, core, cx, cy));
+    const parts = [[hub.x, hub.y, hub.w, hub.h - core.cd], [hub.x, cy, (hub.w - core.cw) / 2, core.cd], [cx + core.cw, cy, (hub.w - core.cw) / 2, core.cd]].filter(([, , w, h]) => w > 0.3 && h > 0.3);
+    parts.forEach(([x, y, w, h], i) => cells.push({ room: null, key: "hall-" + i, name: i ? "Circulation" : "Hall", area: w * h, poly: rectPoly(x, y, w, h) }));
+  } else cells.push({ room: null, key: "hall", name: "Hall", area: hub.w * hub.h, poly: rectPoly(hub.x, hub.y, hub.w, hub.h) });
+  cells.push({ room: null, key: "court", name: "Cour", area: 0, court: true, poly: isU ? rectPoly(d, 0, W - 2 * d, D - d) : rectPoly(d, d, W - 2 * d, D - 2 * d) });
+  // Creativity opens the U: its side wings turn out about their back corners.
+  if (isU && c > 0) {
+    const a = c * 0.5;
+    for (const cl of cells) {
+      const b = polyBox(cl.poly);
+      if (cl.court) continue;
+      if (b.x1 <= d + 0.01 && b.y1 <= D - d + 0.01) cl.poly = rotateAbout(cl.poly, [d, D - d], a);
+      else if (b.x0 >= W - d - 0.01 && b.y1 <= D - d + 0.01) cl.poly = rotateAbout(cl.poly, [W - d, D - d], -a);
+    }
+    const ci = cells.findIndex((x) => x.court); cells.splice(ci, 1);
+  }
+  // Centred on x = 0, as the hub of the other forms.
+  return cells.map((cl) => ({ ...cl, poly: cl.poly.map(([x, y]) => [x - W / 2, y]) }));
+}
+
+// ---------- plan: fluid ----------
+// An outline wrapped around the bubbles (a metaball field read along rays from its centre), cut by a
+// power diagram whose weights are fitted so each room gets its area.
+function planFluid(F, frame, rnd, jitter) {
+  const c = planCreativity / 100, f = doc.project.grossFactor || 1;
+  const items = planItems(F, rnd, jitter * 0.5);
+  F.rooms.filter((r) => r.vertical).forEach((r) => items.push({ room: r, key: r.id + "#0", name: r.name, area: r.area, zone: r.zone, vertical: true, mu: frame.vpos.get(r.id).mu, mt: frame.vpos.get(r.id).mt }));
+  const net = items.reduce((a, it) => a + it.area, 0), gross = net * f;
+  const circ = gross - net;
+  if (circ > 1) items.push({ room: null, key: "circulation", name: "Circulation", area: circ, mu: 0.5, mt: 0.45 });
+  // Sites in metres, spread as the bubbles of the diagram.
+  const span = Math.sqrt(gross) * (1.1 + 0.5 * c);
+  const sites = items.map((it) => ({ ...it, x: it.mu * span * 1.3, y: Math.max(0, it.mt) * span, w: 0 }));
+  { // the core together from the start, so the outline wraps it
+    const v0 = sites.find((p) => p.vertical && p.room.id === frame.vfirst);
+    if (v0) for (const p of sites) if (p.vertical && p !== v0) { const [ox, oy] = frame.voff.get(p.room.id) || [0, 0]; p.x = v0.x + ox; p.y = v0.y + oy; }
+  }
+  // Outline: field of the sites, its level set found along 96 rays, smoothed, scaled to the gross area.
+  const cx = sites.reduce((a, p) => a + p.x * p.area, 0) / net, cy = sites.reduce((a, p) => a + p.y * p.area, 0) / net;
+  const rad = sites.map((p) => Math.sqrt(p.area / Math.PI) * (p.vertical ? 2.2 : 1.7 - 0.4 * c));
+  const field = (x, y) => sites.reduce((a, p, i) => a + (rad[i] * rad[i]) / ((x - p.x) ** 2 + (y - p.y) ** 2 + 1e-6), 0);
+  const N = 96, ring = [];
+  for (let k = 0; k < N; k++) {
+    const th = (k / N) * 2 * Math.PI, dx = Math.cos(th), dy = Math.sin(th);
+    let r = 0.5;
+    while (r < span * 4 && field(cx + dx * r, cy + dy * r) >= 1) r += 0.5;
+    ring.push([cx + dx * r, cy + dy * r]);
+  }
+  let outline = chaikin(ring, 2);
+  const k0 = Math.sqrt(gross / Math.abs(polyArea(outline)));
+  outline = outline.map(([x, y]) => [cx + (x - cx) * k0, cy + (y - cy) * k0]);
+  if (polyArea(outline) < 0) outline.reverse();
+  for (const p of sites) { p.x = cx + (p.x - cx) * k0; p.y = cy + (p.y - cy) * k0; }
+  // Stairs and elevators inside the outline, with a margin: drawn toward the centre until their
+  // block is, so every floor has rooms around them to reach them.
+  const vs = sites.filter((p) => p.vertical), first = vs.find((p) => p.room.id === frame.vfirst) || vs[0];
+  if (first) {
+    for (const p of vs) if (p !== first) { const [ox, oy] = frame.voff.get(p.room.id) || [0, 0]; p.x = first.x + ox; p.y = first.y + oy; }
+    const corners = () => vs.flatMap((p) => { const [w, h] = frame.vsize.get(p.room.id) || [Math.sqrt(p.area), Math.sqrt(p.area)], hw = w / 2 + 1.2, hh = h / 2 + 1.2; return [[p.x - hw, p.y - hh], [p.x + hw, p.y - hh], [p.x + hw, p.y + hh], [p.x - hw, p.y + hh]]; });
+    const bx = vs.reduce((a, p) => a + p.x, 0) / vs.length, by = vs.reduce((a, p) => a + p.y, 0) / vs.length;
+    for (let s = 0; s < 40 && !corners().every(([x, y]) => polyInside(outline, x, y)); s++) {
+      const dx = (cx - bx) / 40, dy = (cy - by) / 40;
+      for (const p of vs) { p.x += dx; p.y += dy; }
+    }
+  }
+  // Power diagram fitted to the areas: weights raised where a cell is short, sites drawn to their cells.
+  const target = sites.map((p) => (p.area / net) * gross * (p.room ? (p.room.exterior ? 1 / f : 1) : 1));
+  const tsum = target.reduce((a, b) => a + b, 0), out = Math.abs(polyArea(outline));
+  for (let i = 0; i < target.length; i++) target[i] *= out / tsum;
+  let cells = [];
+  for (let it = 0; it < 60; it++) {
+    cells = sites.map((p, i) => {
+      let P = outline;
+      for (let j = 0; j < sites.length && P.length; j++) {
+        if (j === i) continue;
+        const q = sites[j];
+        P = clipHalf(P, 2 * (q.x - p.x), 2 * (q.y - p.y), q.x * q.x + q.y * q.y - q.w - (p.x * p.x + p.y * p.y - p.w));
+      }
+      return P;
+    });
+    // Stairs and elevators keep their place beside the first one, as on every other floor.
+    const anchor = sites.find((p) => p.vertical && p.room.id === frame.vfirst);
+    if (anchor) for (const p of sites) if (p.vertical && p !== anchor) { const [ox, oy] = frame.voff.get(p.room.id); p.x = anchor.x + ox; p.y = anchor.y + oy; }
+    sites.forEach((p, i) => {
+      const a = cells[i].length > 2 ? Math.abs(polyArea(cells[i])) : 0;
+      p.w += (target[i] - a) * 0.6;
+      if (a > 0 && !p.vertical) { const [gx, gy] = polyCentroid(cells[i]); p.x += (gx - p.x) * 0.25; p.y += (gy - p.y) * 0.25; }
+    });
+  }
+  // Stairs and elevators as squares at their fixed place, the same on every floor; the cells around
+  // them give way on the side that faces them.
+  const squares = sites.filter((p) => p.vertical).map((p) => { const [w, h] = frame.vsize.get(p.room.id) || [Math.sqrt(p.area), Math.sqrt(p.area)]; return { p, hw: w / 2, hh: h / 2 }; });
+  // The core as one block: a cell beside it gives way on the side of the block that faces it.
+  const blk = squares.length ? { x0: Math.min(...squares.map((q) => q.p.x - q.hw)), x1: Math.max(...squares.map((q) => q.p.x + q.hw)), y0: Math.min(...squares.map((q) => q.p.y - q.hh)), y1: Math.max(...squares.map((q) => q.p.y + q.hh)) } : null;
+  cells = cells.map((P, i) => {
+    const p = sites[i];
+    if (p.vertical) { const q = squares.find((x) => x.p === p); return rectPoly(p.x - q.hw, p.y - q.hh, 2 * q.hw, 2 * q.hh); }
+    if (!blk || P.length < 3) return P;
+    const b = polyBox(P);
+    if (b.x1 <= blk.x0 || b.x0 >= blk.x1 || b.y1 <= blk.y0 || b.y0 >= blk.y1) return P;
+    const [gx, gy] = polyCentroid(P), cx = (blk.x0 + blk.x1) / 2, cy = (blk.y0 + blk.y1) / 2;
+    const dx = (gx - cx) / (blk.x1 - blk.x0), dy = (gy - cy) / (blk.y1 - blk.y0);
+    if (Math.abs(dx) >= Math.abs(dy)) return dx > 0 ? clipHalf(P, -1, 0, -blk.x1) : clipHalf(P, 1, 0, blk.x0);
+    return dy > 0 ? clipHalf(P, 0, -1, -blk.y1) : clipHalf(P, 0, 1, blk.y0);
+  });
+  let res = sites.map((p, i) => ({ room: p.room, key: p.key, name: p.name, area: p.area, poly: cells[i] })).filter((cl) => cl.poly.length > 2);
+  // Every floor placed so its first stair or elevator is at the origin: they stack.
+  const v = res.find((cl) => cl.room && cl.room.vertical && cl.room.id === frame.vfirst);
+  if (v) { const [ax, ay] = polyCentroid(v.poly), [ox, oy] = frame.voff.get(v.room.id); res = res.map((cl) => ({ ...cl, poly: cl.poly.map(([x, y]) => [x - ax + ox, y - ay + oy]) })); }
+  return res;
+}
+
+// ---------- plan: doors, score, all floors ----------
+const PLAN_HALLS = /circulation|corridor|couloir|palier|hall|vestibule|landing|lobby|passerelle|entr[ée]e|entry/i;
+function planCellCentre(cl) { return polyCentroid(cl.poly); }
+function planDoor(kind, a, b, seg, into, w) {
+  const [ix, iy] = polyCentroid(into.poly), cx = (seg.x0 + seg.x1) / 2, cy = (seg.y0 + seg.y1) / 2;
+  let nx = -seg.ty, ny = seg.tx;
+  if ((ix - cx) * nx + (iy - cy) * ny < 0) { nx = -nx; ny = -ny; }
+  return { kind, a: a.key, b: b ? b.key : null, x: cx, y: cy, w, tx: seg.tx, ty: seg.ty, nx, ny };
+}
+// Doors and openings: along the links first, then one to a hall for a room still closed.
+function planDoors(cells) {
+  const doors = [], rooms = cells.filter((r) => !r.shaft && !r.court), byRoom = new Map();
+  for (const r of rooms) if (r.room) (byRoom.get(r.room.id) || byRoom.set(r.room.id, []).get(r.room.id)).push(r);
   const has = new Set(), pair = new Set();
   const add = (a, b, kind, seg) => {
     const k = [a.key, b.key].sort().join("|"); if (pair.has(k)) return; pair.add(k);
     const w = kind === "opening" ? Math.min(1.8, seg.len - 0.2) : Math.min(0.9, seg.len - 0.2);
-    // The leaf swings into the room that is not a hall.
     const into = PLAN_HALLS.test(b.name) && !PLAN_HALLS.test(a.name) ? a : b;
-    doors.push({ kind, a: a.key, b: b.key, x: (seg.x0 + seg.x1) / 2, y: (seg.y0 + seg.y1) / 2, w, vertical: seg.vertical, into: { x: into.x + into.w / 2, y: into.y + into.h / 2 } });
+    doors.push(planDoor(kind, a, b, seg, into, w));
     has.add(a.key); has.add(b.key);
   };
   for (const l of doc.links) {
     if (l.relation === "avoid" || l.relation === "indirect" || l.kind === "visual" || l.kind === "acoustic") continue;
     for (const a of byRoom.get(l.a) || []) for (const b of byRoom.get(l.b) || []) {
-      const seg = planShared(a, b); if (seg) add(a, b, l.kind === "opening" ? "opening" : "door", seg);
+      const seg = planShared(a.poly, b.poly); if (seg) add(a, b, l.kind === "opening" ? "opening" : "door", seg);
     }
   }
-  const halls = P.rects.filter((r) => !r.shaft && (!r.room || PLAN_HALLS.test(r.name)));
-  for (const r of rects) {
-    if (has.has(r.key) || (!r.room && r.name === "Circulation")) continue;
+  const halls = rooms.filter((r) => !r.room || PLAN_HALLS.test(r.name));
+  // The halls and corridors open on each other.
+  for (const h of halls) for (const o of halls) if (h !== o && !h.room && !o.room) { const seg = planShared(h.poly, o.poly); if (seg) add(h, o, "opening", seg); }
+  for (const r of rooms) {
+    if (has.has(r.key) || !r.room) continue;
     let done = false;
-    for (const h of halls) { if (h === r) continue; const seg = planShared(r, h); if (seg) { add(r, h, r.room && r.room.vertical ? "opening" : "door", seg); done = true; break; } }
-    if (!done) for (const o of rects) {
-      if (o === r || !o.room || !r.room) continue;
+    for (const h of halls) { if (h === r) continue; const seg = planShared(r.poly, h.poly); if (seg) { add(r, h, r.room.vertical ? "opening" : "door", seg); done = true; break; } }
+    if (!done) for (const o of rooms) {
+      if (o === r || !o.room) continue;
       if (!doc.links.some((l) => l.relation !== "avoid" && ((l.a === r.room.id && l.b === o.room.id) || (l.b === r.room.id && l.a === o.room.id)))) continue;
-      const seg = planShared(r, o); if (seg) { add(r, o, "door", seg); break; }
+      const seg = planShared(r.poly, o.poly); if (seg) { add(r, o, "door", seg); done = true; break; }
+    }
+    // A stair or an elevator still closed opens on any neighbour: every floor must reach it.
+    if (!done && r.room.vertical && !has.has(r.key)) for (const o of rooms) {
+      if (o === r || (o.room && o.room.vertical)) continue;
+      const seg = planShared(r.poly, o.poly); if (seg) { add(r, o, "opening", seg); break; }
     }
   }
-  // The entrance: a door on the facade, the street side first.
-  for (const r of rects.filter((x) => x.room && x.room.isEntrance && !x.room.vertical)) {
-    const sides = [
-      { ok: r.y < 0.01, x0: r.x, x1: r.x + r.w, y0: 0, y1: 0, vertical: false, out: { x: r.x + r.w / 2, y: -1 } },
-      { ok: r.x < 0.01, x0: 0, x1: 0, y0: r.y, y1: r.y + r.h, vertical: true, out: { x: -1, y: r.y + r.h / 2 } },
-      { ok: r.x + r.w > P.W - 0.01, x0: P.W, x1: P.W, y0: r.y, y1: r.y + r.h, vertical: true, out: { x: P.W + 1, y: r.y + r.h / 2 } },
-      { ok: r.y + r.h > P.D - 0.01, x0: r.x, x1: r.x + r.w, y0: P.D, y1: P.D, vertical: false, out: { x: r.x + r.w / 2, y: P.D + 1 } }];
-    const s = sides.find((x) => x.ok); if (!s) continue;
-    doors.push({ kind: "entrance", a: r.key, b: null, x: (s.x0 + s.x1) / 2, y: (s.y0 + s.y1) / 2, w: 1, vertical: s.vertical, into: { x: r.x + r.w / 2, y: r.y + r.h / 2 } });
-    break;
+  // The entrance: a door on its facade nearest the street.
+  const entry = rooms.find((x) => x.room && x.room.isEntrance && !x.room.vertical) || rooms.find((x) => /^hall/.test(x.key));
+  if (entry) {
+    const f = planFacades(entry, cells.filter((x) => !x.court)).sort((p, q) => (p.y0 + p.y1) - (q.y0 + q.y1))[0];
+    if (f) doors.push(planDoor("entrance", entry, null, f, entry, 1));
   }
   return doors;
 }
 // How well a floor keeps the links: required ones adjacent, avoided ones apart, rooms not too long.
-function planScore(P) {
+function planScore(cells) {
   const byRoom = new Map();
-  for (const r of P.rects) if (r.room && !r.shaft) (byRoom.get(r.room.id) || byRoom.set(r.room.id, []).get(r.room.id)).push(r);
+  for (const r of cells) if (r.room && !r.shaft) (byRoom.get(r.room.id) || byRoom.set(r.room.id, []).get(r.room.id)).push(r);
+  const circ = cells.filter((r) => !r.room && !r.shaft && !r.court);
+  const onCirc = (list) => list.some((x) => circ.some((c) => planShared(x.poly, c.poly)));
   let score = 0, req = 0, reqOk = 0;
   for (const l of doc.links) {
     const A = byRoom.get(l.a), B = byRoom.get(l.b); if (!A || !B) continue;
-    let touch = A.some((a) => B.some((b) => planShared(a, b)));
+    let touch = A.some((a) => B.some((b) => planShared(a.poly, b.poly)));
     // A hall or a corridor goes on into the circulation: a room on the circulation reaches it.
-    if (!touch && l.relation !== "avoid" && (A.some((a) => PLAN_HALLS.test(a.name)) || B.some((b) => PLAN_HALLS.test(b.name)))) {
-      const circ = P.rects.filter((r) => !r.room && !r.shaft);
-      const onCirc = (list) => list.some((x) => circ.some((c) => planShared(x, c)));
-      touch = onCirc(A) && onCirc(B);
-    }
+    if (!touch && l.relation !== "avoid" && (A.some((a) => PLAN_HALLS.test(a.name)) || B.some((b) => PLAN_HALLS.test(b.name)))) touch = onCirc(A) && onCirc(B);
     if (l.relation === "required") { req++; if (touch) { reqOk++; score += 4; } }
     else if (l.relation === "wanted") score += touch ? 1 : 0;
     else if (l.relation === "avoid") score += touch ? -3 : 0;
   }
-  for (const r of P.rects) {
-    if (!r.room || r.room.vertical) continue;
-    const a = Math.max(r.w / r.h, r.h / r.w);
-    if (!PLAN_HALLS.test(r.name)) score -= Math.max(0, a - 2.2) * 1.5;
+  // A stair or an elevator must open on a hall, the circulation or a room linked to it.
+  for (const v of cells.filter((x) => x.room && x.room.vertical && !x.shaft)) {
+    const ok = cells.some((o) => o !== v && !o.shaft && (!o.room || PLAN_HALLS.test(o.name) || doc.links.some((l) => (l.a === v.room.id && o.room && l.b === o.room.id) || (l.b === v.room.id && o.room && l.a === o.room.id))) && planShared(v.poly, o.poly));
+    if (!ok) score -= 6;
+  }
+  for (const r of cells) {
+    if (!r.room || r.room.vertical || PLAN_HALLS.test(r.name)) continue;
+    const b = polyBox(r.poly), a = Math.max((b.x1 - b.x0) / (b.y1 - b.y0 || 1), (b.y1 - b.y0) / (b.x1 - b.x0 || 1));
+    score -= Math.max(0, a - 2.2) * 1.5;
   }
   return { score, req, reqOk };
+}
+// The form drawn: the one chosen, or for Auto one that suits the creativity and the zones.
+function planFormOf(floors) {
+  if (planForm !== "auto") return planForm;
+  const c = planCreativity, zones = new Set(floors.flatMap((F) => F.rooms.filter((r) => !r.vertical).map((r) => r.zone))).size;
+  if (c < 25) return "bar";
+  if (c >= 80) return "fluid";
+  if (c >= 55) return "split";
+  return zones >= 3 ? "t" : "l";
 }
 // Every floor, best of PLAN_TRIES cuts for the variant asked.
 function planAll() {
   const floors = planLevels().map((lv) => { const rooms = planRoomsOn(lv); return { lv, rooms, gross: planGross(rooms) }; }).filter((F) => F.rooms.length);
   if (!floors.length) return null;
-  const frame = planFrame(floors);
+  const verticals = doc.rooms.filter((r) => r.vertical && floors.some((F) => F.rooms.includes(r)));
+  const form = planFormOf(floors);
+  const frame = { form, ...planBarFrame(floors, verticals) };
+  if (form !== "bar" && verticals.length && !frame.core) frame.core = planCoreSlots(verticals);
+  // Hub of the wings: large enough for the core and a hall, as deep as a wing.
+  const towers = doc.project.type === "apartment-tower" || doc.project.type === "multiplex";
+  frame.unitDepth = towers ? 12 : 7.5;
+  frame.hub = Math.max(4, frame.core ? Math.max(frame.core.cw, frame.core.cd + 2.5) : 0, Math.min(frame.unitDepth, 6));
+  // Fluid: the stairs and elevators keep one place on every floor.
+  frame.vpos = new Map();
+  for (const r of verticals) { const all = doc.rooms.map((x) => planUT(x.layout)), p = planUT(r.layout);
+    const u0 = Math.min(...all.map((q) => q.u)), u1 = Math.max(...all.map((q) => q.u)), t0 = Math.min(...all.map((q) => q.t)), t1 = Math.max(...all.map((q) => q.t));
+    frame.vpos.set(r.id, { mu: (p.u - u0) / (u1 - u0 || 1), mt: (p.t - t0) / (t1 - t0 || 1) }); }
+  // Offsets of the stairs and elevators from the first one, in metres, the same on every floor.
+  const S = Math.sqrt(Math.max(...floors.map((F) => F.gross))) * 1.3;
+  // In the fluid form they stand side by side as the core of the other forms.
+  frame.vfirst = frame.core ? frame.core.slots[0].r.id : null;
+  frame.voff = new Map(frame.core ? frame.core.slots.map((sl) => { const o = frame.core.slots[0]; return [sl.r.id, [(sl.x0 + sl.x1) / 2 - (o.x0 + o.x1) / 2, 0]]; }) : []);
+  frame.vsize = new Map(frame.core ? frame.core.slots.map((sl) => [sl.r.id, [sl.x1 - sl.x0, frame.core.cd]]) : []);
+  const make = { bar: planBar, fluid: planFluid, court: planRing, u: planRing }[form] || planWings;
   let best = null;
-  for (let t = 0; t < PLAN_TRIES; t++) {
+  const tries = form === "fluid" ? 6 : PLAN_TRIES;
+  for (let t = 0; t < tries; t++) {
     const rnd = planRandom(planVariant * 7919 + t * 104729 + 17);
     const jitter = t === 0 && planVariant === 0 ? 0 : 0.12 + 0.25 * rnd();
-    const plans = floors.map((F) => planFloor(F, frame, rnd, jitter));
-    const sc = plans.map(planScore), total = sc.reduce((a, s) => a + s.score, 0);
+    const plans = floors.map((F) => ({ lv: F.lv, cells: make(F, frame, rnd, jitter) }));
+    const sc = plans.map((P) => planScore(P.cells)), total = sc.reduce((a, s) => a + s.score, 0);
     if (!best || total > best.total) best = { plans, sc, total };
   }
-  best.plans.forEach((P, i) => { P.doors = planDoors(P); P.req = best.sc[i].req; P.reqOk = best.sc[i].reqOk; });
-  return { frame, plans: best.plans };
-}
-
-// Creativity: up to half, the facades step in and out; past half, the plan bends into arcs.
-function planShape(P, frame) {
-  const c = planCreativity / 100, step = Math.min(c, 0.5) * 2 * 1.2;
-  const bend = c > 0.5 ? ((c - 0.5) * 2 * (Math.PI / 2)) / Math.max(frame.W, 1) : 0;
-  const rnd = planRandom(planVariant * 31 + 7);
-  // Facade steps: a room on the front or the back moves its outer wall by up to `step`.
-  const rects = P.rects.map((r) => {
-    const o = { ...r };
-    if (step && r.room && !r.room.vertical) {
-      if (r.y < 0.01) { const d = (rnd() - 0.5) * 2 * step; o.y -= d; o.h += d; }
-      if (r.y + r.h > P.D - 0.01) o.h += (rnd() - 0.5) * 2 * step;
+  // The floors stacked: each moved so its first stair or elevator sits where it is on the floor below.
+  let ref = null;
+  for (const P of best.plans) {
+    const v = P.cells.find((cl) => cl.room && cl.room.vertical && !cl.shaft && cl.room.id === frame.vfirst);
+    if (!v) continue;
+    const c = polyCentroid(v.poly);
+    if (!ref) { ref = c; continue; }
+    const dx = ref[0] - c[0], dy = ref[1] - c[1];
+    if (Math.hypot(dx, dy) > 0.01) P.cells = P.cells.map((cl) => ({ ...cl, poly: cl.poly.map(([x, y]) => [x + dx, y + dy]) }));
+  }
+  const where = new Map(), tol = form === "fluid" ? 1.5 : 0.5;
+  best.plans.forEach((P, i) => {
+    P.doors = planDoors(P.cells); P.req = best.sc[i].req; P.reqOk = best.sc[i].reqOk;
+    // The floors work together: each stair and elevator reached on every floor it serves, at one place.
+    P.issues = [];
+    for (const cl of P.cells) {
+      if (!cl.room || !cl.room.vertical || cl.shaft) continue;
+      if (!P.doors.some((d) => d.a === cl.key || d.b === cl.key)) P.issues.push(`${cl.room.name} sans accès : ${P.lv.name}`);
+      const c = polyCentroid(cl.poly), w = where.get(cl.room.id);
+      if (!w) where.set(cl.room.id, c);
+      else if (Math.hypot(c[0] - w[0], c[1] - w[1]) > tol) P.issues.push(`${cl.room.name} décalé : ${P.lv.name}`);
     }
-    return o;
+    const b = P.cells.map((c) => polyBox(c.poly));
+    P.box = { x0: Math.min(...b.map((x) => x.x0)), y0: Math.min(...b.map((x) => x.y0)), x1: Math.max(...b.map((x) => x.x1)), y1: Math.max(...b.map((x) => x.y1)) };
+    P.W = P.box.x1 - P.box.x0; P.D = P.box.y1 - P.box.y0;
   });
-  const R = bend ? 1 / bend : 0, Dm = frame.D0 / 2;
-  const warp = bend
-    ? (x, y) => { const th = (x - frame.W / 2) / (R + Dm), rho = R + frame.D0 - y; return [frame.W / 2 + rho * Math.sin(th), frame.D0 + R - rho * Math.cos(th)]; }
-    : (x, y) => [x, y];
-  const line = (x0, y0, x1, y1) => {
-    const n = bend ? Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.6)) : 1, pts = [];
-    for (let i = 0; i < n; i++) pts.push(warp(x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * i) / n));
-    return pts;
-  };
-  const outline = (r) => [...line(r.x, r.y, r.x + r.w, r.y), ...line(r.x + r.w, r.y, r.x + r.w, r.y + r.h), ...line(r.x + r.w, r.y + r.h, r.x, r.y + r.h), ...line(r.x, r.y + r.h, r.x, r.y)];
-  const byKey = new Map(rects.map((r) => [r.key, r]));
-  const doors = P.doors.map((d) => {
-    const r = byKey.get(d.a);
-    if (d.kind !== "entrance" || d.vertical || !r) return d;
-    return { ...d, y: d.y < 0.01 ? r.y : r.y + r.h };
-  });
-  return { rects, warp, outline, doors };
+  return { frame, form, plans: best.plans };
 }
-// Door and opening symbols, in plan metres: lines (and the swing arc) of each.
-function planDoorLines(d, warp) {
-  const half = d.w / 2;
-  const [ax, ay, bx, by] = d.vertical ? [d.x, d.y - half, d.x, d.y + half] : [d.x - half, d.y, d.x + half, d.y];
-  const sx = d.vertical ? Math.sign(d.into.x - d.x) || 1 : 0, sy = d.vertical ? 0 : Math.sign(d.into.y - d.y) || 1;
-  const gap = [warp(ax, ay), warp(bx, by)], out = { gap, lines: [] };
+// Door and opening symbols, in plan metres: the gap in the wall and the lines of the symbol.
+function planDoorLines(d) {
+  const h = d.w / 2, ax = d.x - d.tx * h, ay = d.y - d.ty * h, bx = d.x + d.tx * h, by = d.y + d.ty * h;
+  const out = { gap: [[ax, ay], [bx, by]], lines: [] };
   if (d.kind === "opening") {
     const t = 0.25;
-    out.lines.push([warp(ax - sx * t - (d.vertical ? 0 : 0), ay - sy * t), warp(ax + sx * t, ay + sy * t)], [warp(bx - sx * t, by - sy * t), warp(bx + sx * t, by + sy * t)]);
+    out.lines.push([[ax - d.nx * t, ay - d.ny * t], [ax + d.nx * t, ay + d.ny * t]], [[bx - d.nx * t, by - d.ny * t], [bx + d.nx * t, by + d.ny * t]]);
   } else {
     // Hinge at the first jamb, the leaf open into the room, its swing as a quarter circle.
-    const lx = ax + sx * d.w, ly = ay + sy * d.w;
-    out.lines.push([warp(ax, ay), warp(lx, ly)]);
+    out.lines.push([[ax, ay], [ax + d.nx * d.w, ay + d.ny * d.w]]);
     const arc = [];
-    for (let i = 0; i <= 8; i++) {
-      const th = (i / 8) * (Math.PI / 2);
-      const ux = d.vertical ? 0 : 1, uy = d.vertical ? 1 : 0;            // along the wall
-      arc.push(warp(ax + (sx * Math.cos(th) + ux * Math.sin(th)) * d.w, ay + (sy * Math.cos(th) + uy * Math.sin(th)) * d.w));
-    }
+    for (let i = 0; i <= 8; i++) { const th = (i / 8) * (Math.PI / 2); arc.push([ax + (d.nx * Math.cos(th) + d.tx * Math.sin(th)) * d.w, ay + (d.ny * Math.cos(th) + d.ty * Math.sin(th)) * d.w]); }
     out.lines.push(arc);
   }
   return out;
@@ -4215,85 +4577,85 @@ function planBuild() {
   const shown = showAll() ? all.plans : all.plans.filter((P) => P.lv.id === curLevel);
   return { ...all, shown: shown.length ? shown : all.plans };
 }
+// The lot around the building: the building centred in the buildable envelope, at the front setback.
+function planLotOf(B) {
+  const site = doc.site || {}, c = siteCalc(), b = site.setbacks || {};
+  if (!planLot || !site.frontage || !site.depth) return null;
+  const P0 = B.plans.find((P) => (P.lv.elevation || 0) >= 0) || B.plans[0];
+  const env = c.w > 0 ? c.w : site.frontage - (b.left || 0) - (b.right || 0);
+  const x0 = P0.box.x0 - (b.left || 0) - Math.max(0, (env - P0.W) / 2), y0 = P0.box.y0 - (b.front || 0);
+  return { x0, y0, w: site.frontage, d: site.depth, b, env: c.w > 0 && c.d > 0 ? { x0: x0 + (b.left || 0), y0: y0 + (b.front || 0), w: c.w, d: c.d } : null };
+}
 // The plans side by side, the street at the bottom, as SVG text (screen and export alike).
 function planSvgText(B, opts = {}) {
-  const site = doc.site || {}, c = siteCalc(), b = site.setbacks || {};
-  const lot = planLot && site.frontage && site.depth ? { w: site.frontage, d: site.depth, ox: (b.left || 0) + Math.max(0, (c.w - B.frame.W) / 2), oy: b.front || 0 } : null;
-  const gapM = 6;
-  const shapes = B.shown.map((P) => ({ P, S: planShape(P, B.frame) }));
-  // Bounds of each floor in metres (y toward the back), the lot included.
-  const boxes = shapes.map(({ P, S }) => {
-    const xs = [], ys = [];
-    for (const r of S.rects) for (const [x, y] of S.outline(r)) { xs.push(x); ys.push(y); }
-    let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-    if (lot) { x0 = Math.min(x0, -lot.ox); x1 = Math.max(x1, lot.w - lot.ox); y0 = Math.min(y0, -lot.oy); y1 = Math.max(y1, lot.d - lot.oy); }
+  const lot = planLotOf(B), sc = 20, ink = "#1d232b", gapM = 6;
+  const boxes = B.shown.map((P) => {
+    let { x0, y0, x1, y1 } = P.box;
+    if (lot) { x0 = Math.min(x0, lot.x0); x1 = Math.max(x1, lot.x0 + lot.w); y0 = Math.min(y0, lot.y0); y1 = Math.max(y1, lot.y0 + lot.d); }
     return { x0: x0 - 1, x1: x1 + 1, y0: y0 - 2, y1: y1 + 1 };
   });
-  const sc = 20;                                     // px per metre in the SVG; the view scales it
-  let ox = 0;
-  const parts = [], ink = "#1d232b";
+  let ox = 0, H = 0;
+  const parts = [];
   const Y = (y, bx) => (bx.y1 - y) * sc + 30;        // the street at the bottom
   const pts = (list, X0, bx) => list.map(([x, y]) => `${((x - bx.x0) * sc + X0).toFixed(1)},${Y(y, bx).toFixed(1)}`).join(" ");
-  let H = 0;
-  shapes.forEach(({ P, S }, i) => {
-    const bx = boxes[i], X0 = ox;
-    const g = [];
+  B.shown.forEach((P, i) => {
+    const bx = boxes[i], X0 = ox, g = [];
     g.push(`<text x="${X0}" y="18" font-size="14" font-weight="600" fill="${ink}">${esc(P.lv.name)}${P.lv.count > 1 ? " ×" + P.lv.count : ""} · ${fmt(P.W)} × ${fmt(P.D)} m</text>`);
     if (lot) {
-      g.push(`<rect x="${((-lot.ox - bx.x0) * sc + X0).toFixed(1)}" y="${Y(lot.d - lot.oy, bx).toFixed(1)}" width="${(lot.w * sc).toFixed(1)}" height="${(lot.d * sc).toFixed(1)}" fill="none" stroke="#2b8a3e" stroke-width="1.2" stroke-dasharray="8 5"/>`);
-      if (c.w > 0 && c.d > 0) g.push(`<rect x="${((-lot.ox + (b.left || 0) - bx.x0) * sc + X0).toFixed(1)}" y="${Y(lot.d - lot.oy - (b.rear || 0), bx).toFixed(1)}" width="${(c.w * sc).toFixed(1)}" height="${(c.d * sc).toFixed(1)}" fill="none" stroke="#2b8a3e" stroke-width="0.8" stroke-dasharray="3 4"/>`);
+      g.push(`<polygon points="${pts(rectPoly(lot.x0, lot.y0, lot.w, lot.d), X0, bx)}" fill="none" stroke="#2b8a3e" stroke-width="1.2" stroke-dasharray="8 5"/>`);
+      if (lot.env) g.push(`<polygon points="${pts(rectPoly(lot.env.x0, lot.env.y0, lot.env.w, lot.env.d), X0, bx)}" fill="none" stroke="#2b8a3e" stroke-width="0.8" stroke-dasharray="3 4"/>`);
     }
-    for (const r of S.rects) {
-      const fill = r.shaft ? "#f1f3f5" : planColor(r);
-      g.push(`<polygon points="${pts(S.outline(r), X0, bx)}" fill="${fill}" fill-opacity="${r.room ? 0.35 : 0.5}" stroke="${ink}" stroke-width="2" stroke-linejoin="round"/>`);
-    }
-    for (const d of S.doors) {
-      const L = planDoorLines(d, S.warp);
+    for (const r of P.cells) g.push(r.court
+      ? `<polygon points="${pts(r.poly, X0, bx)}" fill="#d3f9d8" fill-opacity="0.6" stroke="none"/>`
+      : `<polygon points="${pts(r.poly, X0, bx)}" fill="${r.shaft ? "#f1f3f5" : planColor(r)}" fill-opacity="${r.room ? 0.35 : 0.5}" stroke="${ink}" stroke-width="2" stroke-linejoin="round"/>`);
+    for (const d of P.doors) {
+      const L = planDoorLines(d);
       g.push(`<polyline points="${pts(L.gap, X0, bx)}" stroke="#ffffff" stroke-width="4"/>`);
       for (const l of L.lines) g.push(`<polyline points="${pts(l, X0, bx)}" fill="none" stroke="${d.kind === "entrance" ? "#e8772e" : ink}" stroke-width="${d.kind === "entrance" ? 2 : 1.1}"/>`);
     }
-    for (const r of S.rects) {
+    for (const r of P.cells) {
       if (r.shaft) continue;
-      const [cx, cy] = S.warp(r.x + r.w / 2, r.y + r.h / 2);
+      const [cx, cy] = polyCentroid(r.poly), b = polyBox(r.poly);
+      // A small or narrow strip of circulation goes unnamed: the plan stays readable.
+      if (!r.room && !r.court && (Math.abs(polyArea(r.poly)) < 8 || Math.min(b.x1 - b.x0, b.y1 - b.y0) < 1.8)) continue;
+      const w = Math.min(b.x1 - b.x0, b.y1 - b.y0 + 2);
       const px = (cx - bx.x0) * sc + X0, py = Y(cy, bx);
-      const fs = Math.max(8, Math.min(13, Math.min(r.w, r.h) * sc * 0.16));
+      const fs = Math.max(8, Math.min(13, w * sc * 0.16));
       const words = String(r.name).split(" "), lines = [];
       let cur = "";
-      for (const w of words) { if (cur && (cur + " " + w).length * fs * 0.55 > r.w * sc * 0.9) { lines.push(cur); cur = w; } else cur = cur ? cur + " " + w : w; }
+      for (const wd of words) { if (cur && (cur + " " + wd).length * fs * 0.55 > (b.x1 - b.x0) * sc * 0.85) { lines.push(cur); cur = wd; } else cur = cur ? cur + " " + wd : wd; }
       lines.push(cur);
       const top = py - ((lines.length - 1) * fs) / 2 - fs * 0.3;
       lines.forEach((t, k) => g.push(`<text x="${px.toFixed(1)}" y="${(top + k * fs).toFixed(1)}" text-anchor="middle" font-size="${fs.toFixed(1)}" font-weight="600" fill="${ink}">${esc(t)}</text>`));
       if (r.room) g.push(`<text x="${px.toFixed(1)}" y="${(top + lines.length * fs).toFixed(1)}" text-anchor="middle" font-size="${(fs - 1.5).toFixed(1)}" fill="#495057">${fmt(r.room.area)} m²</text>`);
     }
     const h = (bx.y1 - bx.y0) * sc + 30;
-    // Street, scale bar and north.
     g.push(`<line x1="${X0}" y1="${h + 8}" x2="${X0 + (bx.x1 - bx.x0) * sc}" y2="${h + 8}" stroke="#adb5bd" stroke-width="5"/><text x="${X0 + ((bx.x1 - bx.x0) * sc) / 2}" y="${h + 26}" text-anchor="middle" font-size="11" fill="#868e96">RUE</text>`);
     parts.push(g.join(""));
     ox += (bx.x1 - bx.x0) * sc + gapM * sc;
     H = Math.max(H, h + 60);
   });
   const Wpx = Math.max(ox - gapM * sc, 200);
+  // Scale bar and north (the north of the diagram, seen from the street).
   const s = streetVector(), a = ((doc.project.northAngle || 0) * Math.PI) / 180;
   const n = { x: -Math.sin(a), y: -Math.cos(a) };
   const nu = n.x * s.y - n.y * s.x, nt = -(n.x * s.x + n.y * s.y), deg = (Math.atan2(nu, nt) * 180) / Math.PI;
   const tens = 10 * sc;
   const extra = `<g transform="translate(0,${H - 22})"><line x1="0" y1="0" x2="${tens}" y2="0" stroke="${ink}" stroke-width="2"/><line x1="0" y1="-4" x2="0" y2="4" stroke="${ink}"/><line x1="${tens / 2}" y1="-3" x2="${tens / 2}" y2="3" stroke="${ink}"/><line x1="${tens}" y1="-4" x2="${tens}" y2="4" stroke="${ink}"/><text x="${tens + 6}" y="4" font-size="11" fill="${ink}">10 m</text></g>` +
-    `<g transform="translate(${Wpx - 20},${50}) rotate(${deg.toFixed(1)})"><path d="M0,-16 L6,8 L0,3 L-6,8 Z" fill="${ink}"/><text y="-20" text-anchor="middle" font-size="11" font-weight="700" fill="${ink}" transform="rotate(${(-deg).toFixed(1)},0,-24)">N</text></g>`;
+    `<g transform="translate(${Wpx - 20},50) rotate(${deg.toFixed(1)})"><path d="M0,-16 L6,8 L0,3 L-6,8 Z" fill="${ink}"/><text y="-20" text-anchor="middle" font-size="11" font-weight="700" fill="${ink}" transform="rotate(${(-deg).toFixed(1)},0,-24)">N</text></g>`;
   const attrs = opts.export ? `width="${Wpx.toFixed(0)}" height="${H.toFixed(0)}"` : `width="100%" height="100%" preserveAspectRatio="xMidYMid meet"`;
   return `<svg xmlns="http://www.w3.org/2000/svg" ${attrs} viewBox="-10 0 ${(Wpx + 20).toFixed(0)} ${H.toFixed(0)}" font-family="Segoe UI, Arial, sans-serif"><rect x="-10" y="0" width="${(Wpx + 20).toFixed(0)}" height="${H.toFixed(0)}" fill="#ffffff"/>${parts.join("")}${extra}</svg>`;
 }
 // The plan in metres, as kept in the programme (plans) and read by a plug-in.
 function planRecord(B) {
-  return B.plans.map((P) => {
-    const S = planShape(P, B.frame), r2 = (v) => Math.round(v * 100) / 100, pt = ([x, y]) => [r2(x), r2(y)];
-    return {
-      level: P.lv.id, variant: planVariant, creativity: planCreativity, date: new Date().toISOString().slice(0, 10),
-      width: r2(P.W), depth: r2(P.D),
-      rooms: S.rects.map((r) => ({ room: r.room ? r.room.id : null, name: r.name, zone: r.room ? r.room.zone : null, area: r2(r.w * r.h), outline: S.outline(r).map(pt) })),
-      doors: S.doors.map((d) => { const L = planDoorLines(d, S.warp); return { kind: d.kind, at: pt(S.warp(d.x, d.y)), width: r2(d.w), lines: L.lines.map((l) => l.map(pt)) }; }),
-      links: { required: P.req, kept: P.reqOk }
-    };
-  });
+  const r2 = (v) => Math.round(v * 100) / 100, pt = ([x, y]) => [r2(x), r2(y)];
+  return B.plans.map((P) => ({
+    level: P.lv.id, form: B.form, variant: planVariant, creativity: planCreativity, date: new Date().toISOString().slice(0, 10),
+    width: r2(P.W), depth: r2(P.D),
+    rooms: P.cells.map((r) => ({ room: r.room ? r.room.id : null, name: r.name, zone: r.room ? r.room.zone : null, area: r2(Math.abs(polyArea(r.poly))), outline: r.poly.map(pt) })),
+    doors: P.doors.map((d) => ({ kind: d.kind, at: pt([d.x, d.y]), width: r2(d.w), lines: planDoorLines(d).lines.map((l) => l.map(pt)) })),
+    links: { required: P.req, kept: P.reqOk }
+  }));
 }
 // DXF (R12, ASCII): one closed polyline per room on a layer per zone, doors and names on their own.
 function planDxf(B) {
@@ -4307,11 +4669,11 @@ function planDxf(B) {
   };
   let ox = 0;
   for (const rec of planRecord(B)) {
-    const shift = ([x, y]) => [x + ox, y];
+    const xs0 = Math.min(...rec.rooms.flatMap((r) => r.outline.map((p) => p[0])));
+    const shift = ([x, y]) => [x - xs0 + ox, y];
     for (const r of rec.rooms) {
       poly(r.outline.map(shift), layer(r.zone), true);
-      const xs = r.outline.map((p) => p[0]), ys = r.outline.map((p) => p[1]);
-      const cx = (Math.min(...xs) + Math.max(...xs)) / 2 + ox, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+      const [cx, cy] = shift(polyCentroid(r.outline));
       if (r.room || r.name !== "Vide") out.push("0", "TEXT", "8", "PROG-TEXTE", "10", cx.toFixed(3), "20", cy.toFixed(3), "30", "0", "40", "0.35", "1", txt(r.name), "72", "1", "73", "2", "11", cx.toFixed(3), "21", cy.toFixed(3), "31", "0");
     }
     for (const d of rec.doors) for (const l of d.lines) poly(l.map(shift), "PROG-PORTES", false);
@@ -4321,36 +4683,37 @@ function planDxf(B) {
   return out.join("\r\n");
 }
 function renderPlan() {
-  const lv = $("planLevels");
-  const L = planLevels();
+  const lv = $("planLevels"), L = planLevels();
   lv.innerHTML = doc.levels.length > 1 ? L.map((l) => `<button data-plv="${esc(l.id)}" class="${!showAll() && curLevel === l.id ? "on" : ""}">${esc(levelLabel(l))}</button>`).join("") + `<button data-plv="*" class="${curLevel === "*" ? "on" : ""}">Tous</button>` : "";
   lv.style.display = doc.levels.length > 1 ? "" : "none";
   lv.querySelectorAll("[data-plv]").forEach((b) => (b.onclick = () => { curLevel = b.dataset.plv; try { localStorage.setItem(STORE + ".level", curLevel); } catch (e) { /* nothing */ } renderPlan(); }));
+  $("planFormS").value = planForm;
   $("planCreat").value = planCreativity;
+  $("planCreatV").textContent = planCreativity + " %";
   $("planLotC").checked = planLot;
   $("planLotC").parentElement.style.display = doc.site && doc.site.frontage && doc.site.depth ? "" : "none";
-  $("planCreatV").textContent = planCreativity ? planCreativity + " %" : "Sobre";
   const B = planBuild();
   if (!B) { $("planBox").innerHTML = "<p class='hint' style='padding:20px'>Aucune pièce à placer.</p>"; $("planInfo").textContent = ""; return; }
   $("planBox").innerHTML = planSvgText(B);
   const req = B.shown.reduce((a, P) => a + P.req, 0), ok = B.shown.reduce((a, P) => a + P.reqOk, 0);
   const saved = (doc.plans || []).find((p) => B.shown.some((P) => P.lv.id === p.level));
-  $("planInfo").textContent = [`Variante ${planVariant + 1}`, req ? `liens obligatoires respectés : ${ok} sur ${req}` : null,
+  $("planInfo").textContent = [planForm === "auto" ? `Forme : ${PLAN_FORMS[B.form]}` : null, `Variante ${planVariant + 1}`, req ? `liens obligatoires respectés : ${ok} sur ${req}` : null,
     saved ? `plan enregistré le ${saved.date} (variante ${saved.variant + 1})` : null].filter(Boolean).join(" · ");
+  const issues = B.plans.flatMap((P) => P.issues);
+  $("planIssues").textContent = issues.length ? "À revoir : " + issues.join(" · ") : B.plans.some((P) => P.cells.some((c) => c.room && c.room.vertical)) ? "Escaliers et ascenseurs alignés et accessibles à chaque étage." : "";
+  $("planIssues").classList.toggle("bad", issues.length > 0);
 }
 function savePlan() {
   const B = planBuild(); if (!B) return;
   const rec = planRecord(B);
   undo = clone(doc);
-  const keep = (doc.plans || []).filter((p) => !rec.some((r) => r.level === p.level));
-  doc.plans = keep.concat(rec);
+  doc.plans = (doc.plans || []).filter((p) => !rec.some((r) => r.level === p.level)).concat(rec);
   save(); renderPlan(); toast("Plan enregistré dans le programme");
 }
 function planExport(kind) {
   const B = planBuild(); if (!B) return;
   const text = kind === "svg" ? planSvgText({ ...B, shown: B.plans }, { export: true }) : planDxf(B);
-  const name = slug(doc.project.name || "programme") + "-plan." + kind;
-  download(name, text, kind === "svg" ? "image/svg+xml" : "application/dxf");
+  download(slug(doc.project.name || "programme") + "-plan." + kind, text, kind === "svg" ? "image/svg+xml" : "application/dxf");
   if (window.top !== window) openText(kind.toUpperCase() + " du plan", text);
 }
 
@@ -4624,6 +4987,8 @@ $("bLink").onclick = () => setLinkMode(!linkMode);
 // Plan tab
 $("planCreat").addEventListener("input", () => { planCreativity = +$("planCreat").value; try { localStorage.setItem(STORE + ".creat", planCreativity); } catch (e) { /* nothing */ } renderPlan(); });
 $("planLotC").addEventListener("change", () => { planLot = $("planLotC").checked; try { localStorage.setItem(STORE + ".lot", planLot ? "1" : "0"); } catch (e) { /* nothing */ } renderPlan(); });
+$("planFormS").innerHTML = Object.entries(PLAN_FORMS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
+$("planFormS").addEventListener("change", () => { planForm = $("planFormS").value; try { localStorage.setItem(STORE + ".form", planForm); } catch (e) { /* nothing */ } renderPlan(); });
 $("planNext").onclick = () => { planVariant++; renderPlan(); };
 $("planSave").onclick = () => savePlan();
 $("planSvgB").onclick = () => planExport("svg");
@@ -4663,7 +5028,7 @@ window.addEventListener("resize", () => applyView());
 $("relation").addEventListener("change", () => setDefaultRel($("relation").value));
 try { const r = localStorage.getItem(STORE + ".rel"); if (RELATIONS[r]) $("relation").value = r; } catch (e) { /* nothing */ }
 try { curLevel = localStorage.getItem(STORE + ".level") || "*"; } catch (e) { /* nothing */ }
-try { planCreativity = +(localStorage.getItem(STORE + ".creat") || 0) || 0; planLot = localStorage.getItem(STORE + ".lot") !== "0"; } catch (e) { /* nothing */ }
+try { planCreativity = +(localStorage.getItem(STORE + ".creat") || 0) || 0; planLot = localStorage.getItem(STORE + ".lot") !== "0"; if (PLAN_FORMS[localStorage.getItem(STORE + ".form")]) planForm = localStorage.getItem(STORE + ".form"); } catch (e) { /* nothing */ }
 window.programme = { get: exportDoc, set: (d) => load(d), problems: () => problems(), totals: () => totals() };
 if (window.chrome && window.chrome.webview) window.chrome.webview.addEventListener("message", (e) => { if (e.data && e.data.type === "load") load(e.data.programme); });
 

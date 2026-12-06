@@ -154,7 +154,8 @@
         "properties": {
           "level": { "type": ["string", "null"], "description": "id of the floor, null without floors." },
           "variant": { "type": "integer", "minimum": 0 },
-          "creativity": { "type": "number", "minimum": 0, "maximum": 100, "description": "0 = rectangles, up to 50 = stepped facades, past 50 = bent into arcs." },
+          "form": { "type": "string", "enum": ["auto", "bar", "l", "t", "u", "court", "split", "fluid"], "description": "Parti of the plan: bar, L, T, U, court, exploded wings (split) or fluid; auto picks it from the creativity." },
+          "creativity": { "type": "number", "minimum": 0, "maximum": 100, "description": "0 = plain form; higher spreads the wings, opens the U and frees the fluid outline." },
           "date": { "type": "string" },
           "width": { "type": "number" },
           "depth": { "type": "number" },
