@@ -5602,6 +5602,19 @@ function planDoors(cells) {
   return doors;
 }
 // How well a floor keeps the links: required ones adjacent, avoided ones apart, rooms not too long.
+// The longest wall of these cells with nothing built beyond it (outside, a roof or a court).
+function planFacade(parts, cells) {
+  const blocks = cells.filter((c) => !c.court && !c.outdoor);
+  let best = 0;
+  for (const c of parts) for (let i = 0; i < c.poly.length; i++) {
+    const p = c.poly[i], q = c.poly[(i + 1) % c.poly.length], L = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    if (L <= best) continue;
+    const sgn = polyArea(c.poly) > 0 ? 1 : -1, nx = ((q[1] - p[1]) / L) * sgn, ny = (-(q[0] - p[0]) / L) * sgn;
+    const out = [0.25, 0.5, 0.75].map((f) => [p[0] + (q[0] - p[0]) * f + nx * 0.3, p[1] + (q[1] - p[1]) * f + ny * 0.3]);
+    if (out.every((pt) => !blocks.some((o) => pointInPoly(pt, o.poly)))) best = L;
+  }
+  return best;
+}
 function planScore(cells) {
   const byRoom = new Map();
   for (const r of cells) if (r.room && !r.shaft) (byRoom.get(r.room.id) || byRoom.set(r.room.id, []).get(r.room.id)).push(r);
@@ -5624,6 +5637,15 @@ function planScore(cells) {
       return O && list.some((a) => O.some((b) => planShared(a.poly, b.poly)));
     });
     if (!ok) score -= r.vertical ? 30 : 20;
+  }
+  // A room linked to an outdoor space (a balcony, a terrace) is on a facade: a wall of 1.8 m at least
+  // with nothing built beyond it, for the outdoor space to open on (planBalconies).
+  const outdoor = new Set(doc.rooms.filter((r) => r.exterior).map((r) => r.id));
+  const needs = new Set(links.filter((l) => l.relation !== "avoid" && (outdoor.has(l.a) !== outdoor.has(l.b))).map((l) => (outdoor.has(l.a) ? l.b : l.a)));
+  for (const [id, list] of byRoom) if (needs.has(id) && !list[0].room.exterior) {
+    const parts = list;
+    const keys = new Set(parts.map((c) => c.key.replace(/(-[nxb]\d*)+$/, "")));
+    for (const k of keys) if (planFacade(parts.filter((c) => c.key.startsWith(k)), cells) < 1.8) score -= 25;
   }
   // Rooms narrower than the minimum of their kind.
   for (const r of cells) { if (!r.room || r.shaft || r.room.circulation || r.room.vertical) continue; const m = roomMinWidth(r.room); if (m && polyMinWidth(r.poly) < m - 0.05) score -= 40; }
@@ -5650,7 +5672,8 @@ function planFormOf(floors) {
 // setbacks. A form that does not fit gives way to the nearest one that does; when none fits, no plan
 // is drawn and the reason is told (the programme, not the plan, has to change).
 let planFormTry = null;
-function planAll() {
+function planAll() { const B = planAllFit(); if (B && !B.blocked) planBalconies(B); return B; }
+function planAllFit() {
   const B = planAllForm();
   if (!B || planFit(B).ok) return B;
   const asked = B.form, order = ["bar", "l", "t", "u", "court", "split", "fluid"].filter((f) => f !== asked);
@@ -5662,6 +5685,82 @@ function planAll() {
   B.blocked = planFit(B).text;
   return B;
 }
+// The outdoor spaces of the diagram (balconies, terraces, patios): drawn against the room they are
+// linked to, outside its facade or on the roof or court beside it, never over another room, never
+// past the setbacks (the lot below ground). Outside the gross area, as in the diagram. A space with
+// no free facade in the buildable envelope is listed.
+function pointInPoly([x, y], P) {
+  let inside = false;
+  for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+    const [xi, yi] = P[i], [xj, yj] = P[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+function planBalconies(B) {
+  const pl = planPlace(B), links = planLinks();
+  // The building and its outdoor spaces together within the envelope (the floors above ground: the
+  // building then stands back from the front setback by its front balconies), or within the lot (the
+  // yard, the patio, the parking of the ground floor). Kept as a box per kind, across the floors.
+  const up = B.plans.filter((P) => (P.lv.elevation || 0) >= 0), list = up.length ? up : B.plans;
+  const U = { x0: Math.min(...list.map((P) => P.box.x0)), x1: Math.max(...list.map((P) => P.box.x1)), y0: Math.min(...list.map((P) => P.box.y0)), y1: Math.max(...list.map((P) => P.box.y1)) };
+  const ext = { env: { ...U }, lot: { ...U } };
+  for (const P of B.plans) {
+    const lvId = P.lv.id, kind = (P.lv.elevation || 0) > 0 ? "env" : "lot";
+    const lim = pl ? (kind === "env" ? pl.env : pl.lot) : null;
+    const fits = (pts) => { if (!lim) return true; const e = ext[kind];
+      const x0 = Math.min(e.x0, ...pts.map((p) => p[0])), x1 = Math.max(e.x1, ...pts.map((p) => p[0])), y0 = Math.min(e.y0, ...pts.map((p) => p[1])), y1 = Math.max(e.y1, ...pts.map((p) => p[1]));
+      return x1 - x0 <= lim.w + 0.01 && y1 - y0 <= lim.d + 0.01 && y0 >= U.y0 - (lim.d - (U.y1 - U.y0)) - 0.01; };
+    // The yard and the outdoor parking belong to the site (its plan comes later), not to a floor.
+    const outs = doc.rooms.filter((r) => onLevel(r, lvId) && outsideFootprint(r, P.lv) && r.zone !== "outdoor" && r.zone !== "parking");
+    const courts = P.cells.filter((c) => c.court), onRoof = (pt) => courts.some((c) => pointInPoly(pt, c.poly));
+    for (const r of outs) {
+      const mates = links.filter((l) => l.relation !== "avoid" && (l.a === r.id || l.b === r.id)).map((l) => (l.a === r.id ? l.b : l.a));
+      for (let k = 0; k < (r.count || 1); k++) {
+        // The room it opens on: the same dwelling (#k) when both are counted, else the first one found.
+        const host = P.cells.filter((c) => c.room && !c.shaft && !c.court && !c.room.exterior && mates.includes(c.room.id));
+        const own = host.filter((c) => c.key.startsWith(c.room.id + "#" + k));
+        const cand = (own.length ? own : host);
+        const edges = [];
+        for (const c of cand) for (let i = 0; i < c.poly.length; i++) {
+          const p = c.poly[i], q = c.poly[(i + 1) % c.poly.length], L = Math.hypot(q[0] - p[0], q[1] - p[1]);
+          if (L < 1.5) continue;
+          const tx = (q[0] - p[0]) / L, ty = (q[1] - p[1]) / L, sgn = polyArea(c.poly) > 0 ? 1 : -1, nx = ty * sgn, ny = -tx * sgn;
+          edges.push({ p, tx, ty, nx, ny, L });
+        }
+        edges.sort((e, f) => f.L - e.L);
+        const blocks = P.cells.filter((c) => !c.court);
+        const free = (pt) => !blocks.some((c) => pointInPoly(pt, c.poly));
+        const area = planArea(r);
+        let placed = null;
+        const big = kind === "env" && area > 20;
+        // A terrace longer than its room's wall reaches past it on either side, still against that wall.
+        const tries = edges.flatMap((e) => [Math.min(e.L - 0.2, Math.max(1.8, area / 1.8)), ...(big ? [e.L * 2, e.L * 4, 12, 20, 30, 40].filter((x) => x > e.L) : [])]
+          .flatMap((Lb) => (Lb > e.L ? [(e.L - Lb) / 2, 0, e.L - Lb] : [(e.L - Lb) / 2]).map((s0) => ({ e, Lb, s0 }))));
+        for (const { e, Lb, s0 } of tries) {
+          const d = Math.max(1.5, area / Lb);
+          const at = (u, v) => [e.p[0] + e.tx * u + e.nx * v, e.p[1] + e.ty * u + e.ny * v];
+          const poly = [at(s0, 0), at(s0 + Lb, 0), at(s0 + Lb, d), at(s0, d)];
+          const probe = [];
+          for (const fu of [0.02, 0.5, 0.98]) for (const fv of [0.05, 0.5, 0.98]) probe.push(at(s0 + Lb * fu, d * fv));
+          // A large outdoor space above ground (a terrace) stands on a roof or in a court, never cantilevered.
+          if (!probe.every(free) || !fits(poly) || (big && !probe.every(onRoof))) continue;
+          placed = polyArea(poly) < 0 ? poly.reverse() : poly; break;
+        }
+        if (placed) { const e = ext[kind]; for (const [x, y] of placed) { e.x0 = Math.min(e.x0, x); e.x1 = Math.max(e.x1, x); e.y0 = Math.min(e.y0, y); e.y1 = Math.max(e.y1, y); } }
+        if (!placed) { P.issues.push(big ? `${r.name} : aucun toit ni cour à côté de sa pièce pour la poser (${P.lv.name})` : `${r.name} : aucune façade libre dans l'aire constructible (${P.lv.name})`); continue; }
+        P.cells.push({ room: r, key: r.id + "#" + k, name: r.name, zone: r.zone, area, outdoor: true, onLot: kind === "lot", poly: placed });
+      }
+    }
+    if (outs.length) {
+      P.doors = planDoors(P.cells);
+      const b = P.cells.map((c) => polyBox(c.poly));
+      P.drawBox = { x0: Math.min(...b.map((x) => x.x0)), y0: Math.min(...b.map((x) => x.y0)), x1: Math.max(...b.map((x) => x.x1)), y1: Math.max(...b.map((x) => x.y1)) };
+      const pb = P.cells.filter((c) => !c.onLot).map((c) => polyBox(c.poly));
+      P.placeBox = { x0: Math.min(...pb.map((x) => x.x0)), y0: Math.min(...pb.map((x) => x.y0)), x1: Math.max(...pb.map((x) => x.x1)), y1: Math.max(...pb.map((x) => x.y1)) };
+    }
+  }
+}
 // Where the building stands on the lot: its floors above ground centred in the buildable envelope,
 // at the front setback; ok when every floor above ground is inside the envelope and every floor
 // inside the lot.
@@ -5671,7 +5770,8 @@ function planPlace(B) {
   const b = site.setbacks || {}, c = siteCalc();
   const env = { w: c.w > 0 ? c.w : site.frontage, d: c.d > 0 ? c.d : site.depth };
   const up = B.plans.filter((P) => (P.lv.elevation || 0) >= 0), list = up.length ? up : B.plans;
-  const U = { x0: Math.min(...list.map((P) => P.box.x0)), x1: Math.max(...list.map((P) => P.box.x1)), y0: Math.min(...list.map((P) => P.box.y0)), y1: Math.max(...list.map((P) => P.box.y1)) };
+  const bx = (P) => P.placeBox || P.box;
+  const U = { x0: Math.min(...list.map((P) => bx(P).x0)), x1: Math.max(...list.map((P) => bx(P).x1)), y0: Math.min(...list.map((P) => bx(P).y0)), y1: Math.max(...list.map((P) => bx(P).y1)) };
   const ex0 = U.x0 - Math.max(0, (env.w - (U.x1 - U.x0)) / 2), ey0 = U.y0;
   return { U, b, env: { x0: ex0, y0: ey0, w: env.w, d: env.d }, lot: { x0: ex0 - (b.left || 0), y0: ey0 - (b.front || 0), w: site.frontage, d: site.depth } };
 }
@@ -5917,7 +6017,7 @@ function planCellTotal(cl, cells) {
 function planSvgText(B, opts = {}) {
   const lot = planLotOf(B), sc = 20, ink = "#1d232b", gapM = 6;
   const boxes = B.shown.map((P) => {
-    let { x0, y0, x1, y1 } = P.box;
+    let { x0, y0, x1, y1 } = P.drawBox || P.box;
     if (lot) { x0 = Math.min(x0, lot.x0); x1 = Math.max(x1, lot.x0 + lot.w); y0 = Math.min(y0, lot.y0); y1 = Math.max(y1, lot.y0 + lot.d); }
     return { x0: x0 - 1, x1: x1 + 1, y0: y0 - 2, y1: y1 + 1 };
   });
@@ -5934,6 +6034,7 @@ function planSvgText(B, opts = {}) {
     }
     for (const r of P.cells) g.push(r.court
       ? `<polygon points="${pts(r.poly, X0, bx)}" fill="#d3f9d8" fill-opacity="0.6" stroke="none"/>`
+      : r.outdoor ? `<polygon points="${pts(r.poly, X0, bx)}" fill="${planColor(r)}" fill-opacity="0.15" stroke="${ink}" stroke-width="1" stroke-dasharray="5 3" stroke-linejoin="round"/>`
       : `<polygon points="${pts(r.poly, X0, bx)}" fill="${r.shaft ? "#f1f3f5" : planColor(r)}" fill-opacity="${r.room && !r.room.circulation ? 0.35 : 0.5}" stroke="${ink}" stroke-width="2" stroke-linejoin="round"/>`);
     for (const d of P.doors) {
       const L = planDoorLines(d);
