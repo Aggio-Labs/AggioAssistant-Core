@@ -781,7 +781,12 @@ $("file").onchange = async (e) => {
   try { load(JSON.parse(await f.text())); } catch (err) { openJson(await f.text(), "Ouverture impossible : " + err.message); }
   e.target.value = "";
 };
-$("bExport").onclick = () => download(slug(doc.project.name || "programme") + ".json", JSON.stringify(exportDoc(), null, 2));
+$("bExport").onclick = () => {
+  const text = JSON.stringify(exportDoc(), null, 2);
+  download(slug(doc.project.name || "programme") + ".json", text);
+  // Dans un cadre (page publiee), le telechargement peut etre refuse : le JSON reste a copier.
+  if (window.top !== window) openJson(text, "");
+};
 $("bJson").onclick = () => openJson(JSON.stringify(exportDoc(), null, 2), "");
 function openJson(text, err) { $("jsonText").value = text; $("jsonErr").textContent = err; $("jsonDlg").showModal(); }
 $("jCancel").onclick = () => $("jsonDlg").close();
