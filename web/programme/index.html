@@ -502,6 +502,12 @@ function drawLink(g, l, i) {
     el("line", a, grp);
   }
   el("line", { class: "hit", x1: p.x1, y1: p.y1, x2: p.x2, y2: p.y2 }, grp);
+  if (KIND_ICON[l.kind]) {
+    const b = el("g", { transform: `translate(${(p.x1 + p.x2) / 2},${(p.y1 + p.y2) / 2})`, color: l.relation === "avoid" && !selected ? "#c92a2a" : selected ? "var(--accent)" : "var(--ink)" }, grp);
+    el("circle", { r: 12, fill: "var(--panel)", stroke: "currentColor", "stroke-width": 1.2 }, b);
+    const ic = el("g", { fill: "none", stroke: "currentColor", "stroke-width": 1.6, "stroke-linecap": "round", "stroke-linejoin": "round", transform: "scale(0.85)" }, b);
+    ic.innerHTML = KIND_ICON[l.kind];
+  }
 }
 function drawRoom(g, r) {
   const R = radius(r), selected = sel && sel.type === "room" && sel.id === r.id, from = linkFrom === r.id;
@@ -553,7 +559,9 @@ function renderDiagram() {
     rel("required", '<line x1="2" y1="3" x2="32" y2="3" stroke="currentColor" stroke-width="2"/><line x1="2" y1="9" x2="32" y2="9" stroke="currentColor" stroke-width="2"/>') +
     rel("wanted", '<line x1="2" y1="6" x2="32" y2="6" stroke="currentColor" stroke-width="2"/>') +
     rel("indirect", '<line x1="2" y1="6" x2="32" y2="6" stroke="currentColor" stroke-width="2" stroke-dasharray="6 5"/>') +
-    rel("avoid", '<polyline points="2,6 7,2 12,10 17,2 22,10 27,2 32,6" stroke="#c92a2a" fill="none" stroke-width="1.8"/>') + "</div>";
+    rel("avoid", '<polyline points="2,6 7,2 12,10 17,2 22,10 27,2 32,6" stroke="#c92a2a" fill="none" stroke-width="1.8"/>') + "</div>" +
+    (() => { const used = Object.keys(KIND_ICON).filter((k) => doc.links.some((l) => l.kind === k));
+      return used.length ? `<div class="rels" style="margin-top:4px">${used.map((k) => `<span class="z">${kindIcon(k, 16)}${KINDS[k]}</span>`).join("")}</div>` : ""; })();
   const t = totals();
   $("status").textContent = linkMode
     ? (linkFrom ? `Lien ${RELATIONS[$("relation").value].name.toLowerCase()} depuis ${roomById(linkFrom)?.name} : toucher ou glisser vers l'autre pièce` : "Mode lien : cliquer une 1re pièce")
@@ -637,6 +645,17 @@ function renderSheets() {
 }
 
 // ---------- type de lien par defaut : le dernier utilise ----------
+// Symbole de la nature d'un lien, dessine au milieu du trait (plan d'architecte) : porte (vantail et
+// battement), ouverture (baie entre deux tableaux), visuel (oeil), acoustique (haut-parleur et ondes).
+const KIND_ICON = {
+  door: '<path d="M-8,6 H8" /><path d="M-5,6 V-7" /><path d="M-5,-7 A13,13 0 0 1 8,6" stroke-dasharray="2 2" />',
+  opening: '<path d="M-9,0 H-4 M4,0 H9" /><path d="M-4,-5 V5 M4,-5 V5" />',
+  visual: '<path d="M-8,0 Q0,-7 8,0 Q0,7 -8,0 Z" /><circle r="2.4" fill="currentColor" />',
+  acoustic: '<path d="M-8,-3 H-5 L-1,-6 V6 L-5,3 H-8 Z" /><path d="M2,-3 Q4,0 2,3 M4.5,-5.5 Q8.5,0 4.5,5.5" />'
+};
+function kindIcon(k, size = 18) {
+  return KIND_ICON[k] ? `<svg width="${size}" height="${size}" viewBox="-11 -11 22 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${KIND_ICON[k]}</svg>` : "";
+}
 function relIcon(k) {
   return {
     required: '<line x1="2" y1="4" x2="26" y2="4" stroke="currentColor" stroke-width="2"/><line x1="2" y1="10" x2="26" y2="10" stroke="currentColor" stroke-width="2"/>',
@@ -768,7 +787,8 @@ function linkPanel(s, l) {
   const A = roomById(l.a), B = roomById(l.b);
   s.innerHTML = `<label>Type de lien</label>
     <div class="relpick">${Object.entries(RELATIONS).map(([k, v]) => `<button data-rel="${k}" class="${k === l.relation ? "on" : ""}"><svg width="28" height="14">${relIcon(k)}</svg>${esc(v.name)}</button>`).join("")}</div>
-    <label>Nature</label><select data-l="kind">${opt(KINDS, l.kind || "any")}</select>
+    <label>Nature</label>
+    <div class="relpick">${Object.entries(KINDS).map(([k, v]) => `<button data-kind="${k}" class="${k === (l.kind || "any") ? "on" : ""}">${kindIcon(k) || '<span style="width:18px"></span>'}${esc(v)}</button>`).join("")}</div>
     <label>Note</label><input data-l="note" value="${esc(l.note ?? "")}">
 `;
   s.querySelectorAll("[data-l]").forEach((i) => i.addEventListener("change", () => {
@@ -777,6 +797,7 @@ function linkPanel(s, l) {
     changed();
   }));
   s.querySelectorAll("[data-rel]").forEach((b) => (b.onclick = () => { l.relation = b.dataset.rel; setDefaultRel(l.relation); changed(); }));
+  s.querySelectorAll("[data-kind]").forEach((b) => (b.onclick = () => { if (b.dataset.kind === "any") delete l.kind; else l.kind = b.dataset.kind; changed(); }));
 }
 
 // ---------- actions ----------
