@@ -22,6 +22,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 button, select, input, textarea { font: inherit; color: inherit; }
 button { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
 button:hover { border-color: var(--muted); }
+button:disabled { opacity: .4; cursor: default; }
 button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 button.danger { color: var(--danger); }
@@ -36,6 +37,9 @@ header .sep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; 
 .tabs button { border-radius: 6px 6px 0 0; border-bottom: none; }
 main { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
 header .grow { flex: 1; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+.seg button { border: none; border-radius: 0; border-right: 1px solid var(--line); }
+.seg button:last-child { border-right: none; color: var(--muted); }
 #tools { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 body:not(.on-diagram) #tools { display: none; }
 #views { position: relative; min-height: 0; overflow: hidden; }
@@ -145,7 +149,9 @@ dialog textarea { height: 50vh; font-family: Consolas, monospace; font-size: 12p
     </div>
     <span class="grow"></span>
     <div id="tools">
+      <div id="levelBar" class="seg"></div>
       <button id="bAdd" title="Ajouter une pièce (ou double-clic sur le fond)">+ Pièce</button>
+      <button id="bVert" title="Ajouter un escalier ou un ascenseur, présent sur les étages qu'il dessert">+ Escalier</button>
       <button id="bLink" title="Mode lien : cliquer deux pièces (L)">Lier</button>
       <select id="relation" title="Relation des nouveaux liens" style="width:auto">
         <option value="required">Obligatoire</option>
@@ -277,6 +283,7 @@ let win = null;                  // fenetre des details : { type: "room", id } |
 let winPos = null;
 let view = { x: 0, y: 0, k: 1 };
 let current = "diagram";
+let curLevel = "*";              // etage montre dans le diagramme, ou "*" pour tous
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -289,6 +296,55 @@ function zoneOf(r) { return zones().find((z) => z.id === r.zone); }
 function colorOf(r) { const z = zoneOf(r); return z && z.color ? z.color : "#adb5bd"; }
 function roomById(id) { return doc.rooms.find((r) => r.id === id); }
 function radius(r) { return Math.max(16, Math.sqrt((r.area * (r.count || 1)) / Math.PI) * PX_PER_M); }
+
+// ---------- etages ----------
+// Une piece est a un etage (level). Une circulation verticale (vertical : escalier ou ascenseur) est
+// une bulle presente sur chaque etage qu'elle dessert (levels, tous si absent), a la meme place sur
+// chacun : on y lie les pieces de n'importe quel etage, et sa superficie compte a chaque etage.
+const VERTICALS = { stair: "Escalier", elevator: "Ascenseur" };
+const VERT_ICON = {
+  stair: '<path d="M-8,7 H-4 V3 H0 V-1 H4 V-5 H8" />',
+  elevator: '<rect x="-7" y="-8" width="14" height="16" rx="2" /><path d="M-3,-1 L0,-5 L3,-1 Z M-3,2 L0,6 L3,2 Z" fill="currentColor" />'
+};
+function levels() { return doc.levels; }
+function levelById(id) { return doc.levels.find((l) => l.id === id); }
+function firstLevel() { return doc.levels[0] ? doc.levels[0].id : null; }
+function levelsOf(r) {
+  const ids = doc.levels.map((l) => l.id);
+  if (r.vertical) { const own = (r.levels || []).filter((i) => ids.includes(i)); return own.length ? own : ids; }
+  return [r.level && ids.includes(r.level) ? r.level : firstLevel()];
+}
+function onLevel(r, lv) { return levelsOf(r).includes(lv); }
+function showAll() { return curLevel === "*" || doc.levels.length <= 1; }
+function isVisible(r) { return showAll() || onLevel(r, curLevel); }
+function visibleRooms() { return showAll() ? doc.rooms : doc.rooms.filter((r) => onLevel(r, curLevel)); }
+function areaOf(r) { return r.area * (r.count || 1) * (r.vertical ? Math.max(1, levelsOf(r).length) : 1); }
+function setLevel(id) {
+  curLevel = id;
+  try { localStorage.setItem(STORE + ".level", id); } catch (e) { /* rien */ }
+  sel = null; render(); fitView();
+}
+function addLevel() {
+  const n = doc.levels.length, last = doc.levels[n - 1];
+  let id = n ? "etage-" + n : "rdc", k = n + 1;
+  while (levelById(id)) id = "etage-" + k++;
+  doc.levels.push({ id, name: n ? `Étage ${n}` : "Rez-de-chaussée", elevation: last ? (last.elevation || 0) + 3 : 0 });
+  curLevel = id; sel = null; changed(); fitView();
+}
+function removeLevel(id) {
+  if (doc.rooms.some((r) => !r.vertical && r.level === id)) return;
+  doc.levels = doc.levels.filter((l) => l.id !== id);
+  for (const r of doc.rooms) if (r.levels) { r.levels = r.levels.filter((x) => x !== id); if (!r.levels.length) delete r.levels; }
+  if (curLevel === id) curLevel = firstLevel() || "*";
+  changed();
+}
+function renderLevelBar() {
+  const b = $("levelBar"), L = doc.levels;
+  b.innerHTML = L.map((l) => `<button data-lv="${esc(l.id)}" class="${!showAll() && curLevel === l.id ? "on" : ""}" title="${esc(l.name)}">${esc(l.name)}</button>`).join("") +
+    (L.length > 1 ? `<button data-lv="*" class="${curLevel === "*" ? "on" : ""}" title="Tous les étages">Tous</button>` : "") +
+    `<button data-lv="+" title="Ajouter un étage">+ Étage</button>`;
+  b.querySelectorAll("[data-lv]").forEach((x) => (x.onclick = () => (x.dataset.lv === "+" ? addLevel() : setLevel(x.dataset.lv))));
+}
 
 function slug(s) {
   let b = String(s || "piece").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
@@ -311,6 +367,7 @@ function normalize(d) {
   out.project = out.project || {};
   out.rooms = Array.isArray(out.rooms) ? out.rooms : [];
   out.links = Array.isArray(out.links) ? out.links : [];
+  out.levels = Array.isArray(out.levels) ? out.levels : [];
   for (const r of out.rooms) {
     if (!r.id || !r.name) throw new Error("Chaque pièce a un id et un nom.");
     r.area = num(r.area, 1);
@@ -324,7 +381,7 @@ function problems() {
     ids.add(r.id);
     if (!(r.area > 0)) out.push({ bad: true, text: `${r.name} : superficie manquante.` });
     if (r.zone && !zoneOf(r)) out.push({ bad: true, text: `${r.name} : zone « ${r.zone} » inconnue.` });
-    if (!r.zone) out.push({ text: `${r.name} : aucune zone.` });
+    if (!r.zone && !r.vertical) out.push({ text: `${r.name} : aucune zone.` });
   }
   doc.links.forEach((l) => {
     const A = roomById(l.a), B = roomById(l.b);
@@ -335,6 +392,11 @@ function problems() {
     seen.set(key, l.relation);
     if (!RELATIONS[l.relation]) out.push({ bad: true, text: `${A.name} – ${B.name} : relation « ${l.relation} » inconnue.` });
   });
+  for (const r of doc.rooms) {
+    if (!r.vertical && r.level && !levelById(r.level)) out.push({ bad: true, text: `${r.name} : étage « ${r.level} » inconnu.` });
+    if (r.vertical && doc.levels.length > 1 && levelsOf(r).length < 2) out.push({ text: `${r.name} ne dessert qu'un étage.` });
+  }
+  if (doc.levels.length > 1 && !doc.rooms.some((r) => r.vertical)) out.push({ text: "Plusieurs étages, mais aucun escalier ni ascenseur." });
   if (doc.rooms.length && !doc.rooms.some((r) => r.isEntrance)) out.push({ text: "Aucune pièce n'est marquée comme entrée." });
   return out;
 }
@@ -346,7 +408,11 @@ function save() {
 function load(d, fit = true) {
   doc = normalize(d);
   sel = null; linkFrom = null; win = null;
-  if (doc.rooms.some((r) => !r.layout)) arrange(doc.rooms.some((r) => r.layout));
+  if (curLevel !== "*" && !levelById(curLevel)) curLevel = firstLevel() || "*";
+  if (doc.rooms.some((r) => !r.layout)) {
+    const groups = doc.levels.length > 1 ? doc.levels.map((l) => doc.rooms.filter((r) => onLevel(r, l.id))) : [doc.rooms];
+    for (const g of groups) if (g.some((r) => !r.layout)) arrange(g.some((r) => r.layout), g);
+  }
   render();
   if (fit) fitView();
   save();
@@ -366,21 +432,19 @@ function streetVector() {
   const a = ((base + (doc.project.northAngle || 0)) * Math.PI) / 180;
   return { x: Math.cos(a), y: Math.sin(a) };
 }
-function arrange(onlyMissing) {
-  const rooms = doc.rooms;
+function arrange(onlyMissing, rooms = visibleRooms()) {
   if (!rooms.length) return;
   // Plusieurs departs au hasard, on garde la disposition au plus petit score (croisements, liens traversant une bulle).
   let best = null;
   const tries = onlyMissing ? 1 : 12;
   for (let t = 0; t < tries; t++) {
-    const pos = simulate(onlyMissing, t);
-    const sc = score(pos);
+    const pos = simulate(onlyMissing, t, rooms);
+    const sc = score(pos, rooms);
     if (!best || sc < best.sc) best = { pos, sc };
   }
   rooms.forEach((r, i) => (r.layout = best.pos[i]));
 }
-function simulate(onlyMissing, seed) {
-  const rooms = doc.rooms;
+function simulate(onlyMissing, seed, rooms) {
   const fixed = new Set(onlyMissing ? rooms.filter((r) => r.layout).map((r) => r.id) : []);
   const sv = streetVector();
   const privacyShift = { public: 140, "semi-private": 0, private: -140 };
@@ -424,8 +488,8 @@ function simulate(onlyMissing, seed) {
   }
   return P.map((p) => ({ x: p.x, y: p.y }));
 }
-function score(pos) {
-  const idx = new Map(doc.rooms.map((r, i) => [r.id, i]));
+function score(pos, rooms) {
+  const idx = new Map(rooms.map((r, i) => [r.id, i]));
   const segs = doc.links.filter((l) => l.relation !== "avoid" && idx.has(l.a) && idx.has(l.b) && l.a !== l.b)
     .map((l) => ({ i: idx.get(l.a), j: idx.get(l.b), w: l.relation === "required" ? 3 : 1 }));
   const cross = (p1, p2, p3, p4) => {
@@ -440,7 +504,7 @@ function score(pos) {
   }
   for (const g of segs) {
     const p = pos[g.i], q = pos[g.j], dx = q.x - p.x, dy = q.y - p.y, L2 = dx * dx + dy * dy || 1;
-    doc.rooms.forEach((r, k) => {
+    rooms.forEach((r, k) => {
       if (k === g.i || k === g.j) return;
       const t = Math.max(0, Math.min(1, ((pos[k].x - p.x) * dx + (pos[k].y - p.y) * dy) / L2));
       const d = Math.hypot(p.x + dx * t - pos[k].x, p.y + dy * t - pos[k].y);
@@ -463,9 +527,10 @@ function applyView() { $("world").setAttribute("transform", `translate(${view.x}
 function fitView() {
   if (current !== "diagram") return;
   const svg = $("svg"), W = svg.clientWidth || 800, H = svg.clientHeight || 600;
-  if (!doc.rooms.length) { view = { x: W / 2, y: H / 2, k: 1 }; applyView(); return; }
+  const rs = visibleRooms();
+  if (!rs.length) { view = { x: W / 2, y: H / 2, k: 1 }; applyView(); return; }
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const r of doc.rooms) {
+  for (const r of rs) {
     const R = radius(r); x0 = Math.min(x0, r.layout.x - R); y0 = Math.min(y0, r.layout.y - R);
     x1 = Math.max(x1, r.layout.x + R); y1 = Math.max(y1, r.layout.y + R);
   }
@@ -482,7 +547,7 @@ function edgePoints(A, B) {
 }
 function drawLink(g, l, i) {
   const A = roomById(l.a), B = roomById(l.b);
-  if (!A || !B || A === B) return;
+  if (!A || !B || A === B || !isVisible(A) || !isVisible(B)) return;
   const p = edgePoints(A, B), selected = sel && sel.type === "link" && sel.i === i;
   const stroke = selected ? "var(--sel)" : l.relation === "avoid" ? "#c92a2a" : "var(--ink)";
   const grp = el("g", { class: "link", "data-i": i }, g);
@@ -512,8 +577,20 @@ function drawLink(g, l, i) {
 function drawRoom(g, r) {
   const R = radius(r), selected = sel && sel.type === "room" && sel.id === r.id, from = linkFrom === r.id;
   const grp = el("g", { class: "room", "data-id": r.id, transform: `translate(${r.layout.x},${r.layout.y})` }, g);
-  el("circle", { r: R, fill: colorOf(r), "fill-opacity": r.exterior ? 0.35 : 0.85,
-    stroke: selected || from ? "var(--sel)" : "rgba(0,0,0,.25)", "stroke-width": selected || from ? 4 : 1,
+  const strokeAttrs = { stroke: selected || from ? "var(--sel)" : "rgba(0,0,0,.25)", "stroke-width": selected || from ? 4 : 1 };
+  if (r.vertical) {
+    // Circulation verticale : un carre, son symbole, et les etages qu'elle dessert.
+    el("rect", { x: -R, y: -R, width: 2 * R, height: 2 * R, rx: 8, fill: zoneOf(r) ? colorOf(r) : "#8d99ae", "fill-opacity": 0.9, ...strokeAttrs }, grp);
+    const ic = el("g", { transform: `translate(0,${-R * 0.45}) scale(${Math.max(0.8, R / 30)})`, fill: "none", stroke: "#111", "stroke-width": 1.6, "stroke-linecap": "round", "stroke-linejoin": "round" }, grp);
+    ic.innerHTML = VERT_ICON[r.vertical] || VERT_ICON.stair;
+    const size = Math.max(10, Math.min(13, R / 3.2));
+    const t = el("text", { "text-anchor": "middle", "font-size": size, "font-weight": 600, fill: "#111", y: size * 0.6 }, grp); t.textContent = r.name;
+    const n = levelsOf(r).length;
+    const u = el("text", { "text-anchor": "middle", "font-size": size - 2, fill: "#222", y: size * 1.8 }, grp);
+    u.textContent = fmt(r.area) + " m²" + (n > 1 ? ` × ${n}` : "");
+    return;
+  }
+  el("circle", { r: R, fill: colorOf(r), "fill-opacity": r.exterior ? 0.35 : 0.85, ...strokeAttrs,
     "stroke-dasharray": r.exterior ? "5 4" : "" }, grp);
   if (r.isEntrance) el("circle", { r: R + 5, fill: "none", stroke: colorOf(r), "stroke-width": 2 }, grp);
   const size = Math.max(10, Math.min(14, R / 3.2));
@@ -529,17 +606,18 @@ function drawRoom(g, r) {
 }
 function drawCompass() {
   const g = $("compass"); g.innerHTML = "";
-  if (!doc.rooms.length) return;
+  const rs = visibleRooms();
+  if (!rs.length) return;
   let x1 = -Infinity, y0 = Infinity;
-  for (const r of doc.rooms) { x1 = Math.max(x1, r.layout.x + radius(r)); y0 = Math.min(y0, r.layout.y - radius(r)); }
+  for (const r of rs) { x1 = Math.max(x1, r.layout.x + radius(r)); y0 = Math.min(y0, r.layout.y - radius(r)); }
   const c = el("g", { transform: `translate(${x1 + 50},${y0 + 10}) rotate(${-(doc.project.northAngle || 0)})` }, g);
   el("path", { d: "M0,-22 L7,8 L0,3 L-7,8 Z", fill: "var(--ink)" }, c);
   const n = el("text", { y: -27, "text-anchor": "middle", "font-size": 12, fill: "var(--ink)", "font-weight": 600 }, c); n.textContent = "N";
   if (doc.project.streetSide) {
-    const sv = streetVector(), cx = doc.rooms.reduce((s, r) => s + r.layout.x, 0) / doc.rooms.length;
+    const sv = streetVector(), cx = rs.reduce((s, r) => s + r.layout.x, 0) / rs.length;
     let far = -Infinity;
-    for (const r of doc.rooms) far = Math.max(far, r.layout.x * sv.x + r.layout.y * sv.y + radius(r));
-    const cy = doc.rooms.reduce((s, r) => s + r.layout.y, 0) / doc.rooms.length;
+    for (const r of rs) far = Math.max(far, r.layout.x * sv.x + r.layout.y * sv.y + radius(r));
+    const cy = rs.reduce((s, r) => s + r.layout.y, 0) / rs.length;
     const along = far + 40 - (cx * sv.x + cy * sv.y);
     const px = cx + sv.x * along, py = cy + sv.y * along;
     el("line", { x1: px - sv.y * 220, y1: py + sv.x * 220, x2: px + sv.y * 220, y2: py - sv.x * 220, stroke: "var(--muted)", "stroke-width": 6, "stroke-opacity": 0.35 }, g);
@@ -550,8 +628,9 @@ function renderDiagram() {
   const L = $("links"), R = $("rooms");
   L.innerHTML = ""; R.innerHTML = "";
   doc.links.forEach((l, i) => drawLink(L, l, i));
-  for (const r of doc.rooms) drawRoom(R, r);
+  for (const r of visibleRooms()) drawRoom(R, r);
   drawCompass();
+  renderLevelBar();
   applyView();
   const lg = zones().map((z) => `<span class="z"><span class="dot" style="background:${esc(z.color || "#adb5bd")}"></span>${esc(z.name)}</span>`).join("");
   const rel = (k, svg) => `<span class="z"><svg width="34" height="12">${svg}</svg>${RELATIONS[k].name}</span>`;
@@ -565,7 +644,7 @@ function renderDiagram() {
   const t = totals();
   $("status").textContent = linkMode
     ? (linkFrom ? `Lien ${RELATIONS[$("relation").value].name.toLowerCase()} depuis ${roomById(linkFrom)?.name} : toucher ou glisser vers l'autre pièce` : "Mode lien : cliquer une 1re pièce")
-    : `${doc.rooms.length} pièces · ${fmt(t.net)} m² nets · ${fmt(t.gross)} m² bruts`;
+    : (showAll() ? "" : `${levelById(curLevel)?.name} · ${visibleRooms().length} pièces · `) + `${doc.rooms.length} pièces en tout · ${fmt(t.net)} m² nets · ${fmt(t.gross)} m² bruts`;
 }
 
 // ---------- matrice d'adjacence ----------
@@ -599,7 +678,7 @@ $("matrix").addEventListener("click", (e) => {
 // ---------- superficies ----------
 function totals() {
   let net = 0, ext = 0;
-  for (const r of doc.rooms) { const a = r.area * (r.count || 1); if (r.exterior) ext += a; else net += a; }
+  for (const r of doc.rooms) { const a = areaOf(r); if (r.exterior) ext += a; else net += a; }
   const f = doc.project.grossFactor || 1;
   return { net, ext, gross: net * f, f };
 }
@@ -610,14 +689,21 @@ function renderAreas() {
     { z: { name: "Sans zone", color: "#adb5bd" }, rooms: doc.rooms.filter((r) => !zoneOf(r)) }];
   for (const g of groups) {
     if (!g.rooms.length) continue;
-    const sum = g.rooms.reduce((s, r) => s + r.area * (r.count || 1), 0);
+    const sum = g.rooms.reduce((s, r) => s + areaOf(r), 0);
     h += `<tr class="zone"><td><span class="chip" style="background:${esc(g.z.color)}">${esc(g.z.name)}</span></td><td></td><td></td><td class="n">${fmt(sum)}</td></tr>`;
-    for (const r of g.rooms) h += `<tr><td>${esc(r.name)}${r.exterior ? " <span class='hint'>(extérieur)</span>" : ""}</td><td class="n">${r.count || 1}</td><td class="n">${fmt(r.area)}</td><td class="n">${fmt(r.area * (r.count || 1))}</td></tr>`;
+    for (const r of g.rooms) h += `<tr><td>${esc(r.name)}${r.exterior ? " <span class='hint'>(extérieur)</span>" : ""}${r.vertical ? ` <span class='hint'>(${levelsOf(r).length} étages)</span>` : ""}</td><td class="n">${r.vertical ? levelsOf(r).length : r.count || 1}</td><td class="n">${fmt(r.area)}</td><td class="n">${fmt(areaOf(r))}</td></tr>`;
   }
   h += `<tr class="total"><td>Superficie nette habitable</td><td></td><td></td><td class="n">${fmt(t.net)}</td></tr>`;
   h += `<tr><td>Coefficient brut / net</td><td></td><td></td><td class="n">× ${fmt(t.f)}</td></tr>`;
   h += `<tr class="total"><td>Superficie brute estimée</td><td></td><td></td><td class="n">${fmt(t.gross)}</td></tr>`;
   if (t.ext) h += `<tr><td>Espaces extérieurs et garage (hors brut)</td><td></td><td></td><td class="n">${fmt(t.ext)}</td></tr>`;
+  if (doc.levels.length > 1) {
+    h += `<tr class="zone"><td>Par étage</td><td></td><td></td><td class="n">m² nets</td></tr>`;
+    for (const l of doc.levels) {
+      const sum = doc.rooms.filter((r) => !r.exterior && onLevel(r, l.id)).reduce((s, r) => s + r.area * (r.count || 1), 0);
+      h += `<tr><td>${esc(l.name)}</td><td></td><td></td><td class="n">${fmt(sum)}</td></tr>`;
+    }
+  }
   $("areas").innerHTML = h;
 }
 
@@ -625,7 +711,8 @@ function renderAreas() {
 function renderSheets() {
   const out = doc.rooms.map((r) => {
     const z = zoneOf(r), lv = (doc.levels || []).find((l) => l.id === r.level);
-    const meta = [z ? z.name : "Sans zone", lv ? lv.name : null, (r.count > 1 ? r.count + " × " : "") + fmt(r.area) + " m²",
+    const meta = [r.vertical ? VERTICALS[r.vertical] : null, z ? z.name : "Sans zone",
+      r.vertical ? "dessert " + levelsOf(r).map((i) => levelById(i)?.name).filter(Boolean).join(", ") : lv ? lv.name : null, (r.count > 1 ? r.count + " × " : "") + fmt(r.area) + " m²",
       r.areaMin || r.areaMax ? `de ${fmt(r.areaMin || r.area)} à ${fmt(r.areaMax || r.area)} m²` : null,
       r.minWidth ? `largeur min. ${fmt(r.minWidth)} m` : null,
       r.orientation && r.orientation.length ? "orientée " + r.orientation.map((d) => DIRS[d]).join(", ") : null,
@@ -722,6 +809,12 @@ function projectPanel(s) {
     <div class="row"><div><label>Côté rue</label><select data-p="streetSide"><option value="">—</option>${opt(DIRS, p.streetSide)}</select></div>
     <div><label>Nord (°)</label><input data-p="northAngle" type="number" step="5" value="${esc(p.northAngle ?? 0)}"></div></div>
     <label>Coefficient brut / net</label><input data-p="grossFactor" type="number" step="0.01" min="1" value="${esc(p.grossFactor ?? 1.15)}">
+    <h2>Étages</h2>
+    ${doc.levels.map((l, i) => { const used = doc.rooms.some((r) => !r.vertical && r.level === l.id);
+      return `<div class="row" style="margin-bottom:4px"><input data-lvl="${i}" data-f="name" value="${esc(l.name)}">
+      <input data-lvl="${i}" data-f="elevation" type="number" step="0.1" value="${esc(l.elevation ?? 0)}" title="Élévation (m)" style="flex:0 0 80px">
+      <button data-lvldel="${esc(l.id)}" title="${used ? "Des pièces sont à cet étage" : "Retirer l'étage"}" style="flex:0 0 34px"${used ? " disabled" : ""}>×</button></div>`; }).join("")}
+    <button id="addLevel">+ Étage</button>
     <h2>Zones</h2>
     ${zones().map((z, i) => `<div class="row" style="margin-bottom:4px"><input type="color" data-z="${i}" data-f="color" value="${esc(z.color || "#adb5bd")}" style="flex:0 0 36px;padding:0;height:28px">
       <input data-z="${i}" data-f="name" value="${esc(z.name)}"><select data-z="${i}" data-f="privacy" style="flex:0 0 100px">${opt({ public: "Public", "semi-private": "Semi-privé", private: "Privé" }, z.privacy)}</select></div>`).join("")}
@@ -730,6 +823,11 @@ function projectPanel(s) {
     <h2>Utilisation</h2>
     <p class="hint">Double-clic (ou double appui) sur le fond : nouvelle pièce. Glisser une pièce : la déplacer. <b>Appui long</b> sur une pièce : tirer un lien jusqu'à une autre, du dernier type utilisé ; toucher le lien ensuite pour changer son type. <b>Double-clic</b> (double appui) ou <b>clic droit</b> sur une pièce : sa fenêtre de détails, avec Supprimer. Glisser le fond : déplacer la vue ; molette ou deux doigts : zoom. Suppr : effacer.</p>`;
   renderProblems();
+  s.querySelector("#addLevel").onclick = () => addLevel();
+  s.querySelectorAll("[data-lvl]").forEach((i) => i.addEventListener("change", () => {
+    const l = doc.levels[+i.dataset.lvl]; l[i.dataset.f] = i.type === "number" ? num(i.value) : i.value; changed();
+  }));
+  s.querySelectorAll("[data-lvldel]").forEach((b) => (b.onclick = () => removeLevel(b.dataset.lvldel)));
   s.querySelectorAll("[data-p]").forEach((i) => i.addEventListener("change", () => {
     const k = i.dataset.p;
     p[k] = i.type === "number" ? num(i.value) : i.value || undefined;
@@ -741,18 +839,21 @@ function projectPanel(s) {
   }));
 }
 function roomPanel(s, r) {
-  const lv = doc.levels || [];
-  s.innerHTML = `<label>Nom</label><input data-k="name" value="${esc(r.name)}">
-    <div class="row"><div><label>Superficie (m²)</label><input data-k="area" type="number" min="0.5" step="0.5" value="${esc(r.area)}"></div>
-    <div><label>Nombre</label><input data-k="count" type="number" min="1" step="1" value="${esc(r.count || 1)}"></div></div>
-    <div class="row"><div><label>Min (m²)</label><input data-k="areaMin" type="number" step="0.5" value="${esc(r.areaMin ?? "")}"></div>
+  const lv = doc.levels;
+  const vert = r.vertical ? `<label>Type</label>
+    <div class="relpick">${Object.entries(VERTICALS).map(([k, v]) => `<button data-vert="${k}" class="${k === r.vertical ? "on" : ""}"><svg width="18" height="18" viewBox="-11 -11 22 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${VERT_ICON[k]}</svg>${v}</button>`).join("")}</div>
+    <label>Étages desservis</label><div class="row" style="flex-wrap:wrap">${lv.map((l) => `<label style="margin:0;color:var(--ink);flex:0 0 auto;padding-right:10px"><input type="checkbox" data-vl="${esc(l.id)}" style="width:auto"${onLevel(r, l.id) ? " checked" : ""}> ${esc(l.name)}</label>`).join("") || "<span class='hint'>Ajoute des étages d'abord.</span>"}</div>` : "";
+  s.innerHTML = `${vert}<label>Nom</label><input data-k="name" value="${esc(r.name)}">
+    ${r.vertical ? `<label>Superficie par étage (m²)</label><input data-k="area" type="number" min="0.5" step="0.5" value="${esc(r.area)}">` : `<div class="row"><div><label>Superficie (m²)</label><input data-k="area" type="number" min="0.5" step="0.5" value="${esc(r.area)}"></div>
+    <div><label>Nombre</label><input data-k="count" type="number" min="1" step="1" value="${esc(r.count || 1)}"></div></div>`}
+    ${r.vertical ? "" : `<div class="row"><div><label>Min (m²)</label><input data-k="areaMin" type="number" step="0.5" value="${esc(r.areaMin ?? "")}"></div>
     <div><label>Max (m²)</label><input data-k="areaMax" type="number" step="0.5" value="${esc(r.areaMax ?? "")}"></div>
-    <div><label>Largeur min. (m)</label><input data-k="minWidth" type="number" step="0.1" value="${esc(r.minWidth ?? "")}"></div></div>
+    <div><label>Largeur min. (m)</label><input data-k="minWidth" type="number" step="0.1" value="${esc(r.minWidth ?? "")}"></div></div>`}
     <label>Zone</label><select data-k="zone"><option value="">—</option>${zones().map((z) => `<option value="${esc(z.id)}"${z.id === r.zone ? " selected" : ""}>${esc(z.name)}</option>`).join("")}</select>
-    <label>Étage</label><select data-k="level"><option value="">—</option>${lv.map((l) => `<option value="${esc(l.id)}"${l.id === r.level ? " selected" : ""}>${esc(l.name)}</option>`).join("")}</select>
-    <label>Orientation voulue</label><div class="row">${Object.entries(DIRS).map(([k, n]) => `<label style="margin:0;color:var(--ink)"><input type="checkbox" data-o="${k}" style="width:auto"${(r.orientation || []).includes(k) ? " checked" : ""}> ${n}</label>`).join("")}</div>
+    ${r.vertical ? "" : `<label>Étage</label><select data-k="level"><option value="">—</option>${lv.map((l) => `<option value="${esc(l.id)}"${l.id === r.level ? " selected" : ""}>${esc(l.name)}</option>`).join("")}</select>`}
+    ${r.vertical ? "" : `<label>Orientation voulue</label><div class="row">${Object.entries(DIRS).map(([k, n]) => `<label style="margin:0;color:var(--ink)"><input type="checkbox" data-o="${k}" style="width:auto"${(r.orientation || []).includes(k) ? " checked" : ""}> ${n}</label>`).join("")}</div>
     <div class="row" style="margin-top:6px"><label style="margin:0;color:var(--ink)"><input type="checkbox" data-b="isEntrance" style="width:auto"${r.isEntrance ? " checked" : ""}> Entrée</label>
-    <label style="margin:0;color:var(--ink)"><input type="checkbox" data-b="exterior" style="width:auto"${r.exterior ? " checked" : ""}> Extérieur</label></div>
+    <label style="margin:0;color:var(--ink)"><input type="checkbox" data-b="exterior" style="width:auto"${r.exterior ? " checked" : ""}> Extérieur</label></div>`}
     <label>Exigences et options</label>
     <div id="reqs">${(r.requirements || []).map((q, i) => `<div class="req"><input data-q="${i}" data-f="text" value="${esc(q.text)}">
       <select data-q="${i}" data-f="priority">${opt(PRIOS, q.priority || "wanted")}</select><button data-qdel="${i}" title="Retirer">×</button>
@@ -772,6 +873,14 @@ function roomPanel(s, r) {
   s.querySelectorAll("[data-o]").forEach((i) => i.addEventListener("change", () => {
     const set = new Set(r.orientation || []); i.checked ? set.add(i.dataset.o) : set.delete(i.dataset.o);
     r.orientation = Object.keys(DIRS).filter((d) => set.has(d)); if (!r.orientation.length) delete r.orientation; changed(false);
+  }));
+  s.querySelectorAll("[data-vert]").forEach((b) => (b.onclick = () => { r.vertical = b.dataset.vert; if (r.name === VERTICALS.stair || r.name === VERTICALS.elevator) r.name = VERTICALS[r.vertical]; changed(); }));
+  s.querySelectorAll("[data-vl]").forEach((i) => i.addEventListener("change", () => {
+    const set = new Set(levelsOf(r)); i.checked ? set.add(i.dataset.vl) : set.delete(i.dataset.vl);
+    if (!set.size) { i.checked = true; return; }   // au moins un etage
+    const list = doc.levels.map((l) => l.id).filter((x) => set.has(x));
+    if (list.length === doc.levels.length) delete r.levels; else r.levels = list;
+    changed();
   }));
   s.querySelectorAll("[data-b]").forEach((i) => i.addEventListener("change", () => { if (i.checked) r[i.dataset.b] = true; else delete r[i.dataset.b]; changed(false); }));
   s.querySelectorAll("[data-q]").forEach((i) => i.addEventListener("change", () => { r.requirements[+i.dataset.q][i.dataset.f] = i.value; changed(false); }));
@@ -823,9 +932,14 @@ function addRoom(x, y) {
   if (x === undefined) { const svg = $("svg"); x = (svg.clientWidth / 2 - view.x) / view.k; y = (svg.clientHeight / 2 - view.y) / view.k; }
   const r = { id: uniqueId("piece"), name: "Nouvelle pièce", area: 10, layout: { x, y } };
   const z = zones()[0]; if (z) r.zone = z.id;
-  if (doc.levels && doc.levels.length) r.level = doc.levels[0].id;
+  if (doc.levels.length) r.level = curLevel !== "*" && levelById(curLevel) ? curLevel : firstLevel();
   doc.rooms.push(r); win = { type: "room", id: r.id }; sel = { type: "room", id: r.id }; changed();
   setTimeout(() => { const i = $("winBody").querySelector('[data-k="name"]'); if (i) { i.focus(); i.select(); } });
+}
+function addVertical() {
+  const svg = $("svg"), x = (svg.clientWidth / 2 - view.x) / view.k, y = (svg.clientHeight / 2 - view.y) / view.k;
+  const r = { id: uniqueId("escalier"), name: VERTICALS.stair, area: 8, vertical: "stair", layout: { x, y } };
+  doc.rooms.push(r); win = { type: "room", id: r.id }; sel = { type: "room", id: r.id }; changed();
 }
 function connect(a, b) {
   if (a === b) return;
@@ -894,7 +1008,7 @@ function download(name, text) {
   const roomAt = (e, except) => {
     const w = toWorld(e), margin = (e.pointerType === "mouse" ? 12 : 24) / view.k;
     let best = null, bestD = Infinity;
-    for (const r of doc.rooms) {
+    for (const r of visibleRooms()) {
       if (r.id === except) continue;
       const d = Math.hypot(w.x - r.layout.x, w.y - r.layout.y) - radius(r);
       if (d <= margin && d < bestD) { best = r.id; bestD = d; }
@@ -1064,8 +1178,9 @@ $("jApply").onclick = () => {
   catch (err) { $("jsonErr").textContent = err.message; }
 };
 $("bAdd").onclick = () => addRoom();
+$("bVert").onclick = () => addVertical();
 $("bLink").onclick = () => setLinkMode(!linkMode);
-$("bArrange").onclick = () => { arrange(false); renderDiagram(); fitView(); save(); };
+$("bArrange").onclick = () => { arrange(false, visibleRooms()); renderDiagram(); fitView(); save(); };
 $("bFit").onclick = () => fitView();
 $("toastUndo").onclick = () => undoLast();
 // Menu Fichier
@@ -1083,6 +1198,7 @@ window.addEventListener("resize", () => applyView());
 // Interface pour la palette et les tests : lire ou remplacer le programme.
 $("relation").addEventListener("change", () => setDefaultRel($("relation").value));
 try { const r = localStorage.getItem(STORE + ".rel"); if (RELATIONS[r]) $("relation").value = r; } catch (e) { /* rien */ }
+try { curLevel = localStorage.getItem(STORE + ".level") || "*"; } catch (e) { /* rien */ }
 window.programme = { get: exportDoc, set: (d) => load(d), problems: () => problems(), totals: () => totals() };
 if (window.chrome && window.chrome.webview) window.chrome.webview.addEventListener("message", (e) => { if (e.data && e.data.type === "load") load(e.data.programme); });
 
