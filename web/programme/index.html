@@ -57,7 +57,7 @@ body:not(.on-diagram) #tools { display: none; }
 .proj section { break-inside: avoid; padding-bottom: 14px; }
 .proj h2 { font-size: 14px; margin: 0 0 6px; }
 .proj h2.sub { margin-top: 16px; }
-/* Fenetre flottante des details : deplacable par son titre, jamais ancree. */
+/* Floating details window: moved by its title, never docked. */
 #win { position: fixed; z-index: 18; display: none; width: 320px; max-width: calc(100vw - 16px); max-height: calc(100vh - 90px);
   background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 34px rgba(0,0,0,.25); flex-direction: column; }
 #win.open { display: flex; }
@@ -129,7 +129,7 @@ dialog textarea { height: 50vh; font-family: Consolas, monospace; font-size: 12p
   header .grow { display: none; }
   header button, header select { min-height: 34px; padding: 4px 9px; }
   .tabs { overflow-x: auto; width: 100%; }
-  #bLink, #relation { display: none; }   /* au doigt, les liens passent par l'appui long */
+  #bLink, #relation { display: none; }   /* by finger, links come from the long press */
   .tabs button { flex: none; }
   input, select, textarea { font-size: 16px; }
   #legend { font-size: 11px; padding: 6px 8px; right: 10px; }
@@ -222,12 +222,12 @@ dialog textarea { height: 50vh; font-family: Consolas, monospace; font-size: 12p
 </dialog>
 <script>
 "use strict";
-// Prototype de l'editeur de programme (diagramme de bulles) d'AggioAssistant.
-// Un seul fichier, sans dependance : il s'ouvre dans un navigateur et, plus tard, dans la palette (WebView2).
-// Format : programme.schema.json ("aggioassistant.programme/1").
+// Prototype of the programme editor (bubble diagram) of AggioAssistant.
+// One file, no dependency: it opens in a browser and, later, in the palette (WebView2).
+// Format: programme.schema.json ("aggioassistant.programme/1").
 
 const FORMAT = "aggioassistant.programme/1";
-const PX_PER_M = 14;           // echelle des bulles : rayon = sqrt(aire/pi) metres
+const PX_PER_M = 14;           // scale of the bubbles: radius = sqrt(area/pi) metres
 const STORE = "aggioassistant.programme";
 
 // Language of the interface and of the names the templates give. English is the primary language;
@@ -3081,11 +3081,11 @@ let doc = null;
 let sel = null;                  // { type: "room", id } | { type: "link", i } | null
 let linkMode = false, linkFrom = null, linkOnce = false;
 let undo = null, toastTimer = null;
-let win = null;                  // fenetre des details : { type: "room", id } | { type: "link", i } | null
+let win = null;                  // details window: { type: "room", id } | { type: "link", i } | null
 let winPos = null;
 let view = { x: 0, y: 0, k: 1 };
 let current = "diagram";
-let curLevel = "*";              // etage montre dans le diagramme, ou "*" pour tous
+let curLevel = "*";              // floor shown in the diagram, or "*" for all
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -3101,10 +3101,10 @@ function colorOf(r) { const z = zoneOf(r); return z && z.color ? z.color : "#adb
 function roomById(id) { return doc.rooms.find((r) => r.id === id); }
 function radius(r) { return Math.max(16, Math.sqrt((r.area * (r.count || 1)) / Math.PI) * PX_PER_M); }
 
-// ---------- etages ----------
-// Une piece est a un etage (level). Une circulation verticale (vertical : escalier ou ascenseur) est
-// une bulle presente sur chaque etage qu'elle dessert (levels, tous si absent), a la meme place sur
-// chacun : on y lie les pieces de n'importe quel etage, et sa superficie compte a chaque etage.
+// ---------- floors ----------
+// A room is on one floor (level). A vertical circulation (vertical: stair or elevator) is a bubble on
+// each floor it serves (levels, all when absent), at the same place on each: rooms of any floor link
+// to it, and its area counts on each floor.
 const VERTICALS = { stair: "Escalier", elevator: "Ascenseur" };
 const VERT_ICON = {
   stair: '<path d="M-8,7 H-4 V3 H0 V-1 H4 V-5 H8" />',
@@ -3131,7 +3131,7 @@ function unitsOf(r) { return r.unit ? (r.count || 1) * floorsOf(levelsOf(r)[0]) 
 function levelLabel(l) { return l.name + (l.count > 1 ? " ×" + l.count : ""); }
 function setLevel(id) {
   curLevel = id;
-  try { localStorage.setItem(STORE + ".level", id); } catch (e) { /* rien */ }
+  try { localStorage.setItem(STORE + ".level", id); } catch (e) { /* nothing */ }
   sel = null; render(); fitView();
 }
 function addLevel() {
@@ -3168,7 +3168,7 @@ function uniqueId(base, except) {
   return id;
 }
 
-// ---------- chargement, verification, enregistrement ----------
+// ---------- loading, checking, saving ----------
 function normalize(d) {
   if (!d || typeof d !== "object") throw new Error("Le fichier n'est pas un objet JSON.");
   if (d.format && d.format !== FORMAT) throw new Error("Format inconnu : " + d.format);
@@ -3215,8 +3215,8 @@ function problems() {
   return out.concat(siteProblems());
 }
 function save() {
-  try { localStorage.setItem(STORE, JSON.stringify(doc)); } catch (e) { /* stockage refuse : rien */ }
-  // Dans la palette (WebView2), le plug-in recoit le programme a chaque changement.
+  try { localStorage.setItem(STORE, JSON.stringify(doc)); } catch (e) { /* storage refused: nothing */ }
+  // In the palette (WebView2), the plug-in gets the programme at each change.
   if (window.chrome && window.chrome.webview) window.chrome.webview.postMessage({ type: "programme", programme: doc });
 }
 function load(d, fit = true) {
@@ -3240,9 +3240,9 @@ function exportDoc() {
   return out;
 }
 
-// ---------- disposition automatique ----------
-// Forces simples : repulsion des bulles, ressorts des liens (longueur selon la relation),
-// et gradient d'intimite : public vers la rue, prive a l'oppose.
+// ---------- automatic layout ----------
+// Simple forces: bubbles repel each other, links are springs (their length set by the relation),
+// and a privacy gradient: public toward the street, private away from it.
 function streetVector() {
   const side = doc.project.streetSide || "south";
   const base = { north: -90, east: 0, south: 90, west: 180 }[side];
@@ -3251,7 +3251,7 @@ function streetVector() {
 }
 function arrange(onlyMissing, rooms = visibleRooms()) {
   if (!rooms.length) return;
-  // Plusieurs departs au hasard, on garde la disposition au plus petit score (croisements, liens traversant une bulle).
+  // Several random starts; the layout of lowest score is kept (crossings, links through a bubble).
   let best = null;
   const tries = onlyMissing ? 1 : 12;
   for (let t = 0; t < tries; t++) {
@@ -3332,7 +3332,7 @@ function score(pos, rooms) {
   return s;
 }
 
-// ---------- dessin du diagramme ----------
+// ---------- drawing the diagram ----------
 const NS = "http://www.w3.org/2000/svg";
 function el(tag, attrs, parent) {
   const e = document.createElementNS(NS, tag);
@@ -3351,7 +3351,7 @@ function fitView() {
     const R = radius(r); x0 = Math.min(x0, r.layout.x - R); y0 = Math.min(y0, r.layout.y - R);
     x1 = Math.max(x1, r.layout.x + R); y1 = Math.max(y1, r.layout.y + R);
   }
-  x1 += 90; y0 -= 50; y1 += 50;   // la boussole et la rue
+  x1 += 90; y0 -= 50; y1 += 50;   // the compass and the street
   const k = Math.min(2, Math.min((W - 60) / (x1 - x0 || 1), (H - 110) / (y1 - y0 || 1)));
   view = { k, x: W / 2 - ((x0 + x1) / 2) * k, y: H / 2 - ((y0 + y1) / 2) * k - 20 };
   applyView();
@@ -3396,7 +3396,7 @@ function drawRoom(g, r) {
   const grp = el("g", { class: "room", "data-id": r.id, transform: `translate(${r.layout.x},${r.layout.y})` }, g);
   const strokeAttrs = { stroke: selected || from ? "var(--sel)" : "rgba(0,0,0,.25)", "stroke-width": selected || from ? 4 : 1 };
   if (r.vertical) {
-    // Circulation verticale : un carre, son symbole, et les etages qu'elle dessert.
+    // Vertical circulation: a square, its symbol, and the floors it serves.
     el("rect", { x: -R, y: -R, width: 2 * R, height: 2 * R, rx: 8, fill: zoneOf(r) ? colorOf(r) : "#8d99ae", "fill-opacity": 0.9, ...strokeAttrs }, grp);
     const ic = el("g", { transform: `translate(0,${-R * 0.45}) scale(${Math.max(0.8, R / 30)})`, fill: "none", stroke: "#111", "stroke-width": 1.6, "stroke-linecap": "round", "stroke-linejoin": "round" }, grp);
     ic.innerHTML = VERT_ICON[r.vertical] || VERT_ICON.stair;
@@ -3464,7 +3464,7 @@ function renderDiagram() {
     : (showAll() ? "" : `${levelById(curLevel)?.name} · ${visibleRooms().length} pièces · `) + `${doc.rooms.length} pièces en tout · ${fmt(t.net)} m² nets · ${fmt(t.gross)} m² bruts`;
 }
 
-// ---------- matrice d'adjacence ----------
+// ---------- adjacency matrix ----------
 function linkBetween(a, b) { return doc.links.findIndex((l) => (l.a === a && l.b === b) || (l.a === b && l.b === a)); }
 function renderMatrix() {
   const rooms = doc.rooms;
@@ -3492,7 +3492,7 @@ $("matrix").addEventListener("click", (e) => {
   sel = null; changed();
 });
 
-// ---------- superficies ----------
+// ---------- areas ----------
 function totals() {
   let net = 0, ext = 0;
   let units = 0;
@@ -3526,7 +3526,7 @@ function renderAreas() {
   $("areas").innerHTML = h;
 }
 
-// ---------- fiches-locaux ----------
+// ---------- room data sheets ----------
 function renderSheets() {
   const out = doc.rooms.map((r) => {
     const z = zoneOf(r), lv = (doc.levels || []).find((l) => l.id === r.level);
@@ -3550,9 +3550,9 @@ function renderSheets() {
   $("sheets").innerHTML = `<h2 style="font-size:16px;margin:0 0 12px">${esc(doc.project.name || "Programme")}</h2>` + (out.join("") || "<p>Aucune pièce.</p>");
 }
 
-// ---------- type de lien par defaut : le dernier utilise ----------
-// Symbole de la nature d'un lien, dessine au milieu du trait (plan d'architecte) : porte (vantail et
-// battement), ouverture (baie entre deux tableaux), visuel (oeil), acoustique (haut-parleur et ondes).
+// ---------- default link type: the last one used ----------
+// Symbol of the kind of a link, drawn in the middle of the line (architectural plan): door (leaf and
+// swing), opening (bay between two jambs), visual (eye), acoustic (speaker and waves).
 const KIND_ICON = {
   door: '<path d="M-8,6 H8" /><path d="M-5,6 V-7" /><path d="M-5,-7 A13,13 0 0 1 8,6" stroke-dasharray="2 2" />',
   opening: '<path d="M-9,0 H-4 M4,0 H9" /><path d="M-4,-5 V5 M4,-5 V5" />',
@@ -3572,10 +3572,10 @@ function relIcon(k) {
 function setDefaultRel(rel) {
   if (!RELATIONS[rel]) return;
   $("relation").value = rel;
-  try { localStorage.setItem(STORE + ".rel", rel); } catch (e) { /* rien */ }
+  try { localStorage.setItem(STORE + ".rel", rel); } catch (e) { /* nothing */ }
 }
 
-// ---------- fenetre flottante et onglet Projet ----------
+// ---------- floating window and Projet tab ----------
 function opt(map, v) { return Object.entries(map).map(([k, n]) => `<option value="${k}"${k === v ? " selected" : ""}>${esc(n)}</option>`).join(""); }
 function renderWin() {
   const w = $("win"), b = $("winBody");
@@ -3599,7 +3599,7 @@ function placeWin() {
   }
   winPos.x = Math.max(8, Math.min(winPos.x, W - w.offsetWidth - 8));
   winPos.y = Math.max(8, Math.min(winPos.y, H - 48));
-  // La fenetre tient toujours dans l'ecran : sous sa position, ou remontee si la place manque.
+  // The window always fits in the screen: below its position, or moved up when room is short.
   const room = H - winPos.y - 8;
   if (room < 260) winPos.y = Math.max(8, H - 268);
   w.style.maxHeight = Math.min(H - 16, H - winPos.y - 8) + "px";
@@ -3843,7 +3843,7 @@ function roomPanel(s, r) {
   s.querySelectorAll("[data-vert]").forEach((b) => (b.onclick = () => { r.vertical = b.dataset.vert; if (r.name === VERTICALS.stair || r.name === VERTICALS.elevator) r.name = VERTICALS[r.vertical]; changed(); }));
   s.querySelectorAll("[data-vl]").forEach((i) => i.addEventListener("change", () => {
     const set = new Set(levelsOf(r)); i.checked ? set.add(i.dataset.vl) : set.delete(i.dataset.vl);
-    if (!set.size) { i.checked = true; return; }   // au moins un etage
+    if (!set.size) { i.checked = true; return; }   // one floor at least
     const list = doc.levels.map((l) => l.id).filter((x) => set.has(x));
     if (list.length === doc.levels.length) delete r.levels; else r.levels = list;
     changed();
@@ -3884,7 +3884,7 @@ function render() {
   if (current === "projectView") projectPanel($("projectPanel"));
   renderWin();
 }
-// panels = false quand le changement vient d'un champ : sa fenetre n'est pas redessinee (le focus reste).
+// panels = false when the change comes from a field: its window is not drawn again (the focus stays).
 function changed(panels = true) {
   save();
   renderDiagram();
@@ -3929,13 +3929,12 @@ function undoLast() {
   doc = undo; undo = null; sel = null; $("toast").classList.remove("open"); changed();
 }
 function setLinkMode(on) { linkMode = on; linkFrom = null; linkOnce = false; $("bLink").classList.toggle("on", on); $("wire").innerHTML = ""; renderDiagram(); }
-// Panneau du bas (telephone) : les details d'une piece ou d'un lien, ou le projet.
 function startLink(id, rel) {
   setDefaultRel(rel);
   linkMode = true; linkOnce = true; linkFrom = id; sel = null;
   $("bLink").classList.add("on"); render();
 }
-// Double-clic, double appui ou clic droit sur une piece : sa fenetre de details.
+// Double-click, double tap or right-click on a room: its details window.
 function openDetails(id) { if (roomById(id)) openWin({ type: "room", id }); }
 function showView(id) {
   current = id;
@@ -3951,21 +3950,21 @@ function download(name, text) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-// ---------- souris et clavier ----------
+// ---------- mouse and keyboard ----------
 (function pointer() {
-  // Souris, doigt et stylet : glisser une bulle la deplace ; un appui long sur une bulle tire tout de suite
-  // un lien (du dernier type utilise) jusqu'a une autre ; double-clic, double appui ou clic droit sur une
-  // bulle ouvre son menu ; glisser le fond deplace la vue ; deux doigts pincent pour zoomer ; double appui
-  // sur le fond ajoute une piece.
+  // Mouse, finger and pen: dragging a bubble moves it; a long press on a bubble draws a link at once (of
+  // the last type used) to another; a double-click, double tap or right-click on a bubble opens its
+  // details; dragging the background pans; two fingers pinch to zoom; a double tap on the background
+  // adds a room.
   const svg = $("svg"), wire = $("wire");
   const HOLD_MS = 400, SLOP = 8;
   const pts = new Map();
   let drag = null, hold = null, lastTap = null, lastRoomTap = null;
   const toWorld = (e) => { const b = svg.getBoundingClientRect(); return { x: (e.clientX - b.left - view.x) / view.k, y: (e.clientY - b.top - view.y) / view.k }; };
   const local = (e) => { const b = svg.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; };
-  // La piece sous le pointeur, trouvee par sa position (pas par le DOM, que les cadres et les
-  // navigateurs mobiles rendent peu fiable) : la plus proche dont le cercle, elargi d'une marge
-  // d'environ 24 px a l'ecran, contient le point. Un lien s'accroche ainsi sans viser au pixel.
+  // The room under the pointer, found by its position (not by the DOM, which frames and mobile
+  // browsers make unreliable): the nearest whose circle, grown by about 24 px on screen, holds the
+  // point. A link thus snaps without aiming to the pixel.
   const roomAt = (e, except) => {
     const w = toWorld(e), margin = (e.pointerType === "mouse" ? 12 : 24) / view.k;
     let best = null, bestD = Infinity;
@@ -3977,7 +3976,7 @@ function download(name, text) {
     return best;
   };
   const stopHold = () => { if (hold) { clearTimeout(hold); hold = null; } };
-  // Le trait d'un lien en cours suit la souris ou le doigt depuis la piece de depart.
+  // The line of a link being drawn follows the mouse or the finger from its first room.
   function drawWire(e, from) {
     const A = roomById(from); if (!A) return null;
     const w = toWorld(e), over = roomAt(e, from), B = over ? roomById(over) : null;
@@ -3996,17 +3995,17 @@ function download(name, text) {
   }
   svg.addEventListener("contextmenu", (e) => {
     e.preventDefault();
-    const id = roomAt(e);   // la cible peut etre le dessin entier (pointeur capture)
+    const id = roomAt(e);   // the target may be the whole drawing (pointer captured)
     if (id && e.pointerType !== "touch") { stopHold(); drag = null; openDetails(id); }
   });
   svg.addEventListener("pointerdown", (e) => {
-    // Un premier doigt commence toujours un geste neuf : un doigt dont la fin s'est perdue
-    // (appui long annule par le navigateur) ne doit jamais faire croire a un pincement.
+    // A first finger always starts a new gesture: a finger whose end was lost (a long press
+    // cancelled by the browser) must never pass for a pinch.
     if (e.isPrimary || e.pointerType === "mouse") { pts.clear(); if (drag && drag.type === "pinch") drag = null; }
-    try { svg.setPointerCapture(e.pointerId); } catch (err) { /* deja relache */ }
+    try { svg.setPointerCapture(e.pointerId); } catch (err) { /* already released */ }
     pts.set(e.pointerId, local(e));
     if (pts.size === 2) {
-      // Deux doigts : pincer pour zoomer, ce qui annule le reste.
+      // Two fingers: pinch to zoom, which cancels the rest.
       stopHold(); wire.innerHTML = "";
       if (drag && drag.type === "room" && drag.moved) save();
       const [p, q] = [...pts.values()];
@@ -4022,20 +4021,20 @@ function download(name, text) {
       if (e.shiftKey && sel && sel.type === "room" && sel.id !== id) { connect(sel.id, id); return; }
       const r = roomById(id), w = toWorld(e);
       drag = { type: "room", r, dx: w.x - r.layout.x, dy: w.y - r.layout.y, sx: e.clientX, sy: e.clientY, moved: false };
-      // Appui long, a la souris comme au doigt : un lien part de la bulle, sans menu.
+      // Long press, with the mouse as with a finger: a link starts from the bubble, no menu.
       const at = { clientX: e.clientX, clientY: e.clientY };
       hold = setTimeout(() => {
         hold = null;
         if (drag && drag.type === "room" && !drag.moved) {
           drag = { type: "wire", from: id, to: null, hold: true };
           lastRoomTap = null;
-          if (navigator.vibrate) try { navigator.vibrate(15); } catch (err) { /* refuse */ }
+          if (navigator.vibrate) try { navigator.vibrate(15); } catch (err) { /* refused */ }
           drawWire(at, id);
         }
       }, HOLD_MS);
       if (!(sel && sel.type === "room" && sel.id === id)) { sel = { type: "room", id }; render(); }
     } else if (linkMode && linkFrom) {
-      // Un lien en cours : glisser depuis le fond jusqu'a la piece visee, ou toucher le fond pour annuler.
+      // A link pending: drag from the background to the room aimed at, or tap the background to cancel.
       drag = { type: "wire", from: linkFrom, to: null, sx: e.clientX, sy: e.clientY, moved: false };
     } else if (lk) {
       openWin({ type: "link", i: +lk.dataset.i });
@@ -4080,13 +4079,13 @@ function download(name, text) {
     }
     if (drag.type === "room" && drag.moved) save();
     if (drag.type === "room" && !drag.moved && e.type === "pointerup") {
-      // Double-clic ou double appui sur une bulle : son menu.
+      // Double-click or double tap on a bubble: its details.
       const now = Date.now(), id = drag.r.id;
       if (lastRoomTap && lastRoomTap.id === id && now - lastRoomTap.t < 350) { lastRoomTap = null; drag = null; openDetails(id); return; }
       lastRoomTap = { id, t: now };
     }
     if (drag.type === "pan" && !drag.moved && e.type === "pointerup") {
-      // Double appui sur le fond : nouvelle piece.
+      // Double tap on the background: a new room.
       const now = Date.now();
       if (lastTap && now - lastTap.t < 350 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 25) {
         lastTap = null; drag = null; const w = toWorld(e); addRoom(w.x, w.y); return;
@@ -4115,7 +4114,7 @@ document.addEventListener("keydown", (e) => {
   else if (e.key.toLowerCase() === "n") addRoom();
 });
 
-// ---------- barre d'outils ----------
+// ---------- toolbar ----------
 $("bNew").onclick = () => { newType = doc.project.type || DEFAULT_TYPE; renderNew(); $("newDlg").showModal(); };
 $("bExample").onclick = () => load(clone(EXAMPLE));
 $("bImport").onclick = () => $("file").click();
@@ -4127,7 +4126,7 @@ $("file").onchange = async (e) => {
 $("bExport").onclick = () => {
   const text = JSON.stringify(exportDoc(), null, 2);
   download(slug(doc.project.name || "programme") + ".json", text);
-  // Dans un cadre (page publiee), le telechargement peut etre refuse : le JSON reste a copier.
+  // In a frame (a published page), the download may be refused: the JSON is still there to copy.
   if (window.top !== window) openJson(text, "");
 };
 $("bJson").onclick = () => openJson(JSON.stringify(exportDoc(), null, 2), "");
@@ -4170,25 +4169,25 @@ $("bPrint").onclick = () => window.print();
 document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => showView(b.dataset.view)));
 window.addEventListener("resize", () => applyView());
 
-// Interface pour la palette et les tests : lire ou remplacer le programme.
+// Interface for the palette and the tests: read or replace the programme.
 $("relation").addEventListener("change", () => setDefaultRel($("relation").value));
-try { const r = localStorage.getItem(STORE + ".rel"); if (RELATIONS[r]) $("relation").value = r; } catch (e) { /* rien */ }
-try { curLevel = localStorage.getItem(STORE + ".level") || "*"; } catch (e) { /* rien */ }
+try { const r = localStorage.getItem(STORE + ".rel"); if (RELATIONS[r]) $("relation").value = r; } catch (e) { /* nothing */ }
+try { curLevel = localStorage.getItem(STORE + ".level") || "*"; } catch (e) { /* nothing */ }
 window.programme = { get: exportDoc, set: (d) => load(d), problems: () => problems(), totals: () => totals() };
 if (window.chrome && window.chrome.webview) window.chrome.webview.addEventListener("message", (e) => { if (e.data && e.data.type === "load") load(e.data.programme); });
 
-// Astuce de depart, jusqu'a ce qu'elle soit fermee.
+// First-run tip, until it is closed.
 (function tip() {
   const touch = matchMedia("(pointer: coarse)").matches;
   $("tipText").textContent = touch
     ? "Appui long sur une pièce : tirer un lien · Double appui : détails de la pièce, ou nouvelle pièce sur le fond"
     : "Double-clic sur le fond : nouvelle pièce · Clic long sur une pièce : tirer un lien · Double-clic ou clic droit : ses détails";
-  let seen = false; try { seen = localStorage.getItem(STORE + ".tip2") === "1"; } catch (e) { /* rien */ }
+  let seen = false; try { seen = localStorage.getItem(STORE + ".tip2") === "1"; } catch (e) { /* nothing */ }
   if (!seen) $("tip").classList.add("open");
-  $("tipX").onclick = () => { $("tip").classList.remove("open"); try { localStorage.setItem(STORE + ".tip2", "1"); } catch (e) { /* rien */ } };
+  $("tipX").onclick = () => { $("tip").classList.remove("open"); try { localStorage.setItem(STORE + ".tip2", "1"); } catch (e) { /* nothing */ } };
 })();
 
-// ---------- demarrage ----------
+// ---------- start ----------
 (function start() {
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem(STORE) || "null"); } catch (e) { saved = null; }
