@@ -892,7 +892,10 @@ function download(name, text) {
     if (id && e.pointerType !== "touch") { stopHold(); drag = null; openDetails(id); }
   });
   svg.addEventListener("pointerdown", (e) => {
-    svg.setPointerCapture(e.pointerId);
+    // Un premier doigt commence toujours un geste neuf : un doigt dont la fin s'est perdue
+    // (appui long annule par le navigateur) ne doit jamais faire croire a un pincement.
+    if (e.isPrimary || e.pointerType === "mouse") { pts.clear(); if (drag && drag.type === "pinch") drag = null; }
+    try { svg.setPointerCapture(e.pointerId); } catch (err) { /* deja relache */ }
     pts.set(e.pointerId, local(e));
     if (pts.size === 2) {
       // Deux doigts : pincer pour zoomer, ce qui annule le reste.
@@ -986,6 +989,7 @@ function download(name, text) {
   }
   svg.addEventListener("pointerup", end);
   svg.addEventListener("pointercancel", end);
+  svg.addEventListener("lostpointercapture", (e) => { if (pts.has(e.pointerId)) end(e); });
   svg.addEventListener("wheel", (e) => {
     e.preventDefault();
     const b = svg.getBoundingClientRect(), mx = e.clientX - b.left, my = e.clientY - b.top;
