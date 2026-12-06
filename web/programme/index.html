@@ -53,9 +53,10 @@ body:not(.on-diagram) #tools { display: none; }
 #svg .hit { stroke: transparent; stroke-width: 14; fill: none; }
 .panel h2 { font-size: 13px; margin: 0 0 6px; }
 .panel .hint, .hint { color: var(--muted); font-size: 12px; }
-.proj { max-width: 560px; }
-.proj h2 { font-size: 14px; margin: 18px 0 6px; }
-.proj h2:first-child { margin-top: 0; }
+.proj { max-width: 1240px; columns: 360px 3; column-gap: 32px; }
+.proj section { break-inside: avoid; padding-bottom: 14px; }
+.proj h2 { font-size: 14px; margin: 0 0 6px; }
+.proj h2.sub { margin-top: 16px; }
 /* Fenetre flottante des details : deplacable par son titre, jamais ancree. */
 #win { position: fixed; z-index: 18; display: none; width: 320px; max-width: calc(100vw - 16px); max-height: calc(100vh - 90px);
   background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 34px rgba(0,0,0,.25); flex-direction: column; }
@@ -66,10 +67,18 @@ body:not(.on-diagram) #tools { display: none; }
 #winDel { color: var(--danger); padding: 4px 9px; flex: none; }
 #winX { width: 32px; height: 32px; padding: 0; border-radius: 16px; flex: none; }
 #winBody { overflow: auto; padding: 4px 12px 12px; }
-#fileMenu { position: fixed; z-index: 20; display: none; min-width: 180px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.22); padding: 4px; }
-#fileMenu.open { display: block; }
-#fileMenu button { display: block; width: 100%; text-align: left; border: none; background: none; padding: 9px 10px; border-radius: 7px; }
-#fileMenu button:hover { background: var(--bg); }
+.menu { position: fixed; z-index: 20; display: none; min-width: 180px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.22); padding: 4px; }
+.menu.open { display: block; }
+.menu button { display: block; width: 100%; text-align: left; border: none; background: none; padding: 9px 10px; border-radius: 7px; }
+.menu button:hover { background: var(--bg); }
+#addMenu { max-height: 70vh; overflow-y: auto; min-width: 230px; }
+#addMenu button { display: flex; align-items: center; gap: 8px; padding: 7px 10px; }
+#addMenu .dot { width: 10px; height: 10px; border-radius: 50%; flex: 0 0 10px; }
+#addMenu .hint { margin-left: auto; }
+.tpls { display: grid; gap: 6px; }
+.tpl { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 9px 10px; white-space: normal; }
+.tpl:hover { border-color: var(--accent); }
+#newDlg { width: min(460px, 92vw); max-height: 86vh; overflow-y: auto; }
 .row { display: flex; gap: 6px; }
 .row > * { flex: 1; }
 .req { display: grid; grid-template-columns: 1fr 90px 22px; gap: 4px; margin-bottom: 4px; }
@@ -103,6 +112,7 @@ dialog { background: var(--panel); color: var(--ink); border: 1px solid var(--li
 dialog textarea { height: 50vh; font-family: Consolas, monospace; font-size: 12px; }
 .relpick { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; }
 .relpick button { display: flex; align-items: center; gap: 6px; padding: 8px; font-size: 12px; min-height: 40px; }
+.typepick { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); }
 .relpick button.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .relpick button.on svg { color: var(--ink); }
 #toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 30; display: none; background: var(--ink); color: var(--panel); border-radius: 10px; padding: 8px 8px 8px 14px; align-items: center; gap: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
@@ -128,7 +138,7 @@ dialog textarea { height: 50vh; font-family: Consolas, monospace; font-size: 12p
   #win { width: min(360px, calc(100vw - 16px)); max-height: 70vh; }
 }
 @media print {
-  header, #win, #fileMenu, #toast, #legend, #status, .noprint { display: none !important; }
+  header, #win, .menu, #toast, #legend, #status, .noprint { display: none !important; }
   main { display: block; }
   .view { position: static; display: none !important; overflow: visible; }
   .view.active { display: block !important; }
@@ -150,8 +160,7 @@ dialog textarea { height: 50vh; font-family: Consolas, monospace; font-size: 12p
     <span class="grow"></span>
     <div id="tools">
       <div id="levelBar" class="seg"></div>
-      <button id="bAdd" title="Ajouter une pièce (ou double-clic sur le fond)">+ Pièce</button>
-      <button id="bVert" title="Ajouter un escalier ou un ascenseur, présent sur les étages qu'il dessert">+ Escalier</button>
+      <button id="bAdd" title="Ajouter une pièce, un escalier ou un ascenseur (ou double-clic sur le fond)">+ Pièce ▾</button>
       <button id="bLink" title="Mode lien : cliquer deux pièces (L)">Lier</button>
       <select id="relation" title="Relation des nouveaux liens" style="width:auto">
         <option value="required">Obligatoire</option>
@@ -186,7 +195,13 @@ dialog textarea { height: 50vh; font-family: Consolas, monospace; font-size: 12p
     </div>
   </main>
 </div>
-<div id="fileMenu" role="menu">
+<div id="addMenu" class="menu" role="menu"></div>
+<dialog id="newDlg">
+  <h2 style="margin-top:0;font-size:14px">Nouveau projet</h2>
+  <div class="panel" id="newBody"></div>
+  <div class="row" style="justify-content:flex-end;margin-top:10px"><button id="newClose" style="flex:0">Fermer</button></div>
+</dialog>
+<div id="fileMenu" class="menu" role="menu">
   <button id="bNew" role="menuitem">Nouveau</button>
   <button id="bExample" role="menuitem">Exemple</button>
   <button id="bImport" role="menuitem">Ouvrir…</button>
@@ -215,12 +230,2799 @@ const FORMAT = "aggioassistant.programme/1";
 const PX_PER_M = 14;           // echelle des bulles : rayon = sqrt(aire/pi) metres
 const STORE = "aggioassistant.programme";
 
-const DEFAULT_ZONES = [
-  { id: "public", name: "Accueil", color: "#2BB3A3", privacy: "public" },
-  { id: "day", name: "Jour", color: "#F2A541", privacy: "semi-private" },
-  { id: "night", name: "Nuit", color: "#4C6EF5", privacy: "private" },
-  { id: "service", name: "Services", color: "#868E96", privacy: "semi-private" },
-  { id: "private", name: "Privé", color: "#9C36B5", privacy: "private" }
+// Language of the interface and of the names the templates give. English is the primary language;
+// the interface is still in French only, so the templates speak French until it gets its English version.
+const LANG = "fr";
+// A value given in both languages ({ en, fr }) becomes the text of LANG, at any depth.
+function tr(v) {
+  if (Array.isArray(v)) return v.map(tr);
+  if (v && typeof v === "object") {
+    const k = Object.keys(v);
+    if (k.length === 2 && "en" in v && "fr" in v) return v[LANG] || v.en;
+    const o = {}; for (const key of k) o[key] = tr(v[key]); return o;
+  }
+  return v;
+}
+// Types of project. Each is one entry: its zones (for a programme without its own), the rooms that
+// + Piece offers, and whether its rooms can be dwellings. Industrial, commercial or institutional
+// types come later as more entries, with their templates in TEMPLATES.
+const PROJECT_TYPES = {
+ "single-family": {
+  "name": {
+   "en": "Single-family",
+   "fr": "Unifamilial"
+  },
+  "units": false,
+  "zones": [
+   {
+    "id": "public",
+    "name": {
+     "en": "Entry",
+     "fr": "Accueil"
+    },
+    "color": "#2BB3A3",
+    "privacy": "public"
+   },
+   {
+    "id": "day",
+    "name": {
+     "en": "Day",
+     "fr": "Jour"
+    },
+    "color": "#F2A541",
+    "privacy": "semi-private"
+   },
+   {
+    "id": "night",
+    "name": {
+     "en": "Night",
+     "fr": "Nuit"
+    },
+    "color": "#4C6EF5",
+    "privacy": "private"
+   },
+   {
+    "id": "service",
+    "name": {
+     "en": "Services",
+     "fr": "Services"
+    },
+    "color": "#868E96",
+    "privacy": "semi-private"
+   },
+   {
+    "id": "outdoor",
+    "name": {
+     "en": "Outdoor",
+     "fr": "Extérieur"
+    },
+    "color": "#51CF66",
+    "privacy": "semi-private"
+   }
+  ],
+  "rooms": [
+   {
+    "name": {
+     "en": "Entry",
+     "fr": "Entrée"
+    },
+    "area": 5,
+    "zone": "public",
+    "isEntrance": true
+   },
+   {
+    "name": {
+     "en": "Living room",
+     "fr": "Séjour"
+    },
+    "area": 22,
+    "zone": "day"
+   },
+   {
+    "name": {
+     "en": "Kitchen",
+     "fr": "Cuisine"
+    },
+    "area": 14,
+    "zone": "day"
+   },
+   {
+    "name": {
+     "en": "Dining room",
+     "fr": "Salle à manger"
+    },
+    "area": 12,
+    "zone": "day"
+   },
+   {
+    "name": {
+     "en": "Office",
+     "fr": "Bureau"
+    },
+    "area": 9,
+    "zone": "day"
+   },
+   {
+    "name": {
+     "en": "Main bedroom",
+     "fr": "Chambre principale"
+    },
+    "area": 14,
+    "zone": "night"
+   },
+   {
+    "name": {
+     "en": "Bedroom",
+     "fr": "Chambre"
+    },
+    "area": 11,
+    "zone": "night"
+   },
+   {
+    "name": {
+     "en": "Bathroom",
+     "fr": "Salle de bain"
+    },
+    "area": 7,
+    "zone": "night"
+   },
+   {
+    "name": {
+     "en": "Powder room",
+     "fr": "Salle d'eau"
+    },
+    "area": 3,
+    "zone": "service"
+   },
+   {
+    "name": {
+     "en": "Laundry",
+     "fr": "Buanderie"
+    },
+    "area": 5,
+    "zone": "service"
+   },
+   {
+    "name": {
+     "en": "Storage",
+     "fr": "Rangement"
+    },
+    "area": 4,
+    "zone": "service"
+   },
+   {
+    "name": {
+     "en": "Garage",
+     "fr": "Garage"
+    },
+    "area": 22,
+    "zone": "service",
+    "exterior": true
+   },
+   {
+    "name": {
+     "en": "Terrace",
+     "fr": "Terrasse"
+    },
+    "area": 15,
+    "zone": "outdoor",
+    "exterior": true
+   },
+   {
+    "name": {
+     "en": "Stair",
+     "fr": "Escalier"
+    },
+    "area": 7,
+    "vertical": "stair"
+   }
+  ]
+ },
+ "multiplex": {
+  "name": {
+   "en": "Multiplex",
+   "fr": "Multiplex"
+  },
+  "units": true,
+  "zones": [
+   {
+    "id": "common",
+    "name": {
+     "en": "Common areas",
+     "fr": "Communs"
+    },
+    "color": "#2BB3A3",
+    "privacy": "public"
+   },
+   {
+    "id": "units",
+    "name": {
+     "en": "Dwellings",
+     "fr": "Logements"
+    },
+    "color": "#4C6EF5",
+    "privacy": "private"
+   },
+   {
+    "id": "service",
+    "name": {
+     "en": "Services",
+     "fr": "Services"
+    },
+    "color": "#868E96",
+    "privacy": "semi-private"
+   },
+   {
+    "id": "outdoor",
+    "name": {
+     "en": "Outdoor",
+     "fr": "Extérieur"
+    },
+    "color": "#51CF66",
+    "privacy": "semi-private"
+   },
+   {
+    "id": "parking",
+    "name": {
+     "en": "Parking",
+     "fr": "Stationnement"
+    },
+    "color": "#495057",
+    "privacy": "semi-private"
+   }
+  ],
+  "rooms": [
+   {
+    "name": {
+     "en": "Dwelling 3½",
+     "fr": "Logement 3½"
+    },
+    "area": 55,
+    "zone": "units",
+    "unit": true
+   },
+   {
+    "name": {
+     "en": "Dwelling 4½",
+     "fr": "Logement 4½"
+    },
+    "area": 80,
+    "zone": "units",
+    "unit": true
+   },
+   {
+    "name": {
+     "en": "Dwelling 5½",
+     "fr": "Logement 5½"
+    },
+    "area": 100,
+    "zone": "units",
+    "unit": true
+   },
+   {
+    "name": {
+     "en": "Shared vestibule",
+     "fr": "Vestibule commun"
+    },
+    "area": 6,
+    "zone": "common",
+    "isEntrance": true
+   },
+   {
+    "name": {
+     "en": "Entrance hall",
+     "fr": "Hall d'entrée"
+    },
+    "area": 10,
+    "zone": "common",
+    "isEntrance": true
+   },
+   {
+    "name": {
+     "en": "Landing",
+     "fr": "Palier"
+    },
+    "area": 8,
+    "zone": "common"
+   },
+   {
+    "name": {
+     "en": "Storage lockers",
+     "fr": "Rangements"
+    },
+    "area": 12,
+    "zone": "service"
+   },
+   {
+    "name": {
+     "en": "Mechanical room",
+     "fr": "Local technique"
+    },
+    "area": 8,
+    "zone": "service"
+   },
+   {
+    "name": {
+     "en": "Waste room",
+     "fr": "Local à déchets"
+    },
+    "area": 5,
+    "zone": "service"
+   },
+   {
+    "name": {
+     "en": "Balcony",
+     "fr": "Balcon"
+    },
+    "area": 6,
+    "zone": "outdoor",
+    "exterior": true
+   },
+   {
+    "name": {
+     "en": "Back yard",
+     "fr": "Cour arrière"
+    },
+    "area": 60,
+    "zone": "outdoor",
+    "exterior": true
+   },
+   {
+    "name": {
+     "en": "Parking space",
+     "fr": "Case de stationnement"
+    },
+    "area": 15,
+    "zone": "parking",
+    "exterior": true
+   },
+   {
+    "name": {
+     "en": "Shared stair",
+     "fr": "Escalier commun"
+    },
+    "area": 8,
+    "zone": "common",
+    "vertical": "stair"
+   }
+  ]
+ },
+ "apartment-tower": {
+  "name": {
+   "en": "Apartment tower",
+   "fr": "Tour à logements"
+  },
+  "units": true,
+  "zones": [
+   {
+    "id": "common",
+    "name": {
+     "en": "Common areas",
+     "fr": "Communs"
+    },
+    "color": "#2BB3A3",
+    "privacy": "public"
+   },
+   {
+    "id": "retail",
+    "name": {
+     "en": "Retail",
+     "fr": "Commerces"
+    },
+    "color": "#F2A541",
+    "privacy": "public"
+   },
+   {
+    "id": "amenity",
+    "name": {
+     "en": "Amenities",
+     "fr": "Aménités"
+    },
+    "color": "#9C36B5",
+    "privacy": "semi-private"
+   },
+   {
+    "id": "units",
+    "name": {
+     "en": "Dwellings",
+     "fr": "Logements"
+    },
+    "color": "#4C6EF5",
+    "privacy": "private"
+   },
+   {
+    "id": "service",
+    "name": {
+     "en": "Technical services",
+     "fr": "Services techniques"
+    },
+    "color": "#868E96",
+    "privacy": "semi-private"
+   },
+   {
+    "id": "parking",
+    "name": {
+     "en": "Parking",
+     "fr": "Stationnement"
+    },
+    "color": "#495057",
+    "privacy": "semi-private"
+   }
+  ],
+  "rooms": [
+   {
+    "name": {
+     "en": "Studio",
+     "fr": "Studio"
+    },
+    "area": 40,
+    "zone": "units",
+    "unit": true
+   },
+   {
+    "name": {
+     "en": "Dwelling 3½",
+     "fr": "Logement 3½"
+    },
+    "area": 55,
+    "zone": "units",
+    "unit": true
+   },
+   {
+    "name": {
+     "en": "Dwelling 4½",
+     "fr": "Logement 4½"
+    },
+    "area": 75,
+    "zone": "units",
+    "unit": true
+   },
+   {
+    "name": {
+     "en": "Dwelling 5½",
+     "fr": "Logement 5½"
+    },
+    "area": 95,
+    "zone": "units",
+    "unit": true
+   },
+   {
+    "name": {
+     "en": "Entrance hall",
+     "fr": "Hall d'entrée"
+    },
+    "area": 80,
+    "zone": "common",
+    "isEntrance": true
+   },
+   {
+    "name": {
+     "en": "Corridor",
+     "fr": "Corridor"
+    },
+    "area": 70,
+    "zone": "common"
+   },
+   {
+    "name": {
+     "en": "Mail room",
+     "fr": "Salle du courrier"
+    },
+    "area": 15,
+    "zone": "common"
+   },
+   {
+    "name": {
+     "en": "Common lounge",
+     "fr": "Salle commune"
+    },
+    "area": 90,
+    "zone": "amenity"
+   },
+   {
+    "name": {
+     "en": "Gym",
+     "fr": "Salle d'entraînement"
+    },
+    "area": 70,
+    "zone": "amenity"
+   },
+   {
+    "name": {
+     "en": "Retail space",
+     "fr": "Local commercial"
+    },
+    "area": 200,
+    "zone": "retail",
+    "isEntrance": true
+   },
+   {
+    "name": {
+     "en": "Waste and recycling",
+     "fr": "Déchets et recyclage"
+    },
+    "area": 25,
+    "zone": "service"
+   },
+   {
+    "name": {
+     "en": "Bike room",
+     "fr": "Local à vélos"
+    },
+    "area": 60,
+    "zone": "service"
+   },
+   {
+    "name": {
+     "en": "Mechanical room",
+     "fr": "Salle mécanique"
+    },
+    "area": 60,
+    "zone": "service"
+   },
+   {
+    "name": {
+     "en": "Electrical room",
+     "fr": "Salle électrique"
+    },
+    "area": 25,
+    "zone": "service"
+   },
+   {
+    "name": {
+     "en": "Underground parking",
+     "fr": "Stationnement souterrain"
+    },
+    "area": 1500,
+    "zone": "parking",
+    "exterior": true
+   },
+   {
+    "name": {
+     "en": "Elevator",
+     "fr": "Ascenseur"
+    },
+    "area": 6,
+    "zone": "common",
+    "vertical": "elevator"
+   },
+   {
+    "name": {
+     "en": "Exit stair",
+     "fr": "Escalier d'issue"
+    },
+    "area": 15,
+    "zone": "common",
+    "vertical": "stair"
+   }
+  ]
+ }
+};
+const DEFAULT_TYPE = "single-family";
+// Templates a project starts from, at least two per type. Names are given in both languages.
+const TEMPLATES = [
+ {
+  "id": "bungalow-basement",
+  "type": "single-family",
+  "name": {
+   "en": "Bungalow with basement",
+   "fr": "Bungalow avec sous-sol"
+  },
+  "description": {
+   "en": "One storey and a finished basement, 3 bedrooms.",
+   "fr": "Un étage et un sous-sol aménagé, 3 chambres."
+  },
+  "programme": {
+   "format": "aggioassistant.programme/1",
+   "project": {
+    "name": {
+     "en": "Bungalow with basement",
+     "fr": "Bungalow avec sous-sol"
+    },
+    "type": "single-family",
+    "streetSide": "south",
+    "grossFactor": 1.15
+   },
+   "site": {
+    "frontage": 15,
+    "depth": 30,
+    "setbacks": {
+     "front": 6,
+     "rear": 7.5,
+     "left": 1.5,
+     "right": 1.5
+    },
+    "maxStoreys": 2,
+    "maxCoverage": 0.4
+   },
+   "zones": [
+    {
+     "id": "public",
+     "name": {
+      "en": "Entry",
+      "fr": "Accueil"
+     },
+     "color": "#2BB3A3",
+     "privacy": "public"
+    },
+    {
+     "id": "day",
+     "name": {
+      "en": "Day",
+      "fr": "Jour"
+     },
+     "color": "#F2A541",
+     "privacy": "semi-private"
+    },
+    {
+     "id": "night",
+     "name": {
+      "en": "Night",
+      "fr": "Nuit"
+     },
+     "color": "#4C6EF5",
+     "privacy": "private"
+    },
+    {
+     "id": "service",
+     "name": {
+      "en": "Services",
+      "fr": "Services"
+     },
+     "color": "#868E96",
+     "privacy": "semi-private"
+    },
+    {
+     "id": "outdoor",
+     "name": {
+      "en": "Outdoor",
+      "fr": "Extérieur"
+     },
+     "color": "#51CF66",
+     "privacy": "semi-private"
+    }
+   ],
+   "levels": [
+    {
+     "id": "basement",
+     "name": {
+      "en": "Basement",
+      "fr": "Sous-sol"
+     },
+     "elevation": -2.7
+    },
+    {
+     "id": "ground",
+     "name": {
+      "en": "Ground floor",
+      "fr": "Rez-de-chaussée"
+     },
+     "elevation": 0
+    }
+   ],
+   "rooms": [
+    {
+     "id": "entry",
+     "name": {
+      "en": "Entry",
+      "fr": "Entrée"
+     },
+     "area": 5,
+     "zone": "public",
+     "level": "ground",
+     "isEntrance": true
+    },
+    {
+     "id": "living",
+     "name": {
+      "en": "Living room",
+      "fr": "Séjour"
+     },
+     "area": 22,
+     "zone": "day",
+     "level": "ground",
+     "orientation": [
+      "south"
+     ]
+    },
+    {
+     "id": "kitchen",
+     "name": {
+      "en": "Kitchen",
+      "fr": "Cuisine"
+     },
+     "area": 13,
+     "zone": "day",
+     "level": "ground"
+    },
+    {
+     "id": "dining",
+     "name": {
+      "en": "Dining room",
+      "fr": "Salle à manger"
+     },
+     "area": 11,
+     "zone": "day",
+     "level": "ground"
+    },
+    {
+     "id": "main-bedroom",
+     "name": {
+      "en": "Main bedroom",
+      "fr": "Chambre principale"
+     },
+     "area": 14,
+     "zone": "night",
+     "level": "ground"
+    },
+    {
+     "id": "bedroom",
+     "name": {
+      "en": "Bedroom",
+      "fr": "Chambre"
+     },
+     "area": 10,
+     "zone": "night",
+     "level": "ground",
+     "count": 2
+    },
+    {
+     "id": "bathroom",
+     "name": {
+      "en": "Bathroom",
+      "fr": "Salle de bain"
+     },
+     "area": 7,
+     "zone": "night",
+     "level": "ground"
+    },
+    {
+     "id": "stair",
+     "name": {
+      "en": "Stair",
+      "fr": "Escalier"
+     },
+     "area": 6,
+     "vertical": "stair"
+    },
+    {
+     "id": "family-room",
+     "name": {
+      "en": "Family room",
+      "fr": "Salle familiale"
+     },
+     "area": 25,
+     "zone": "day",
+     "level": "basement"
+    },
+    {
+     "id": "basement-bedroom",
+     "name": {
+      "en": "Bedroom",
+      "fr": "Chambre"
+     },
+     "area": 11,
+     "zone": "night",
+     "level": "basement"
+    },
+    {
+     "id": "powder-room",
+     "name": {
+      "en": "Powder room",
+      "fr": "Salle d'eau"
+     },
+     "area": 4,
+     "zone": "service",
+     "level": "basement"
+    },
+    {
+     "id": "laundry",
+     "name": {
+      "en": "Laundry",
+      "fr": "Buanderie"
+     },
+     "area": 6,
+     "zone": "service",
+     "level": "basement"
+    },
+    {
+     "id": "mechanical",
+     "name": {
+      "en": "Storage and mechanical",
+      "fr": "Rangement et mécanique"
+     },
+     "area": 8,
+     "zone": "service",
+     "level": "basement"
+    }
+   ],
+   "links": [
+    {
+     "a": "entry",
+     "b": "living",
+     "relation": "required",
+     "kind": "opening"
+    },
+    {
+     "a": "entry",
+     "b": "stair",
+     "relation": "required"
+    },
+    {
+     "a": "living",
+     "b": "dining",
+     "relation": "required",
+     "kind": "opening"
+    },
+    {
+     "a": "dining",
+     "b": "kitchen",
+     "relation": "required",
+     "kind": "opening"
+    },
+    {
+     "a": "kitchen",
+     "b": "stair",
+     "relation": "wanted"
+    },
+    {
+     "a": "main-bedroom",
+     "b": "bathroom",
+     "relation": "wanted",
+     "kind": "door"
+    },
+    {
+     "a": "bedroom",
+     "b": "bathroom",
+     "relation": "required"
+    },
+    {
+     "a": "living",
+     "b": "main-bedroom",
+     "relation": "avoid",
+     "kind": "acoustic"
+    },
+    {
+     "a": "stair",
+     "b": "family-room",
+     "relation": "required",
+     "kind": "opening"
+    },
+    {
+     "a": "family-room",
+     "b": "basement-bedroom",
+     "relation": "wanted"
+    },
+    {
+     "a": "laundry",
+     "b": "powder-room",
+     "relation": "wanted",
+     "note": {
+      "en": "Grouped plumbing",
+      "fr": "Plomberie groupée"
+     }
+    },
+    {
+     "a": "laundry",
+     "b": "mechanical",
+     "relation": "wanted"
+    },
+    {
+     "a": "family-room",
+     "b": "mechanical",
+     "relation": "avoid",
+     "kind": "acoustic"
+    }
+   ]
+  }
+ },
+ {
+  "id": "two-storey-cottage",
+  "type": "single-family",
+  "name": {
+   "en": "Two-storey cottage",
+   "fr": "Cottage deux étages"
+  },
+  "description": {
+   "en": "Day rooms below, 3 bedrooms upstairs, attached garage.",
+   "fr": "Pièces de jour en bas, 3 chambres en haut, garage attenant."
+  },
+  "programme": {
+   "format": "aggioassistant.programme/1",
+   "project": {
+    "name": {
+     "en": "Two-storey cottage",
+     "fr": "Cottage deux étages"
+    },
+    "type": "single-family",
+    "streetSide": "south",
+    "grossFactor": 1.15
+   },
+   "site": {
+    "frontage": 15,
+    "depth": 30,
+    "setbacks": {
+     "front": 6,
+     "rear": 7.5,
+     "left": 1.5,
+     "right": 1.5
+    },
+    "maxStoreys": 2,
+    "maxCoverage": 0.4,
+    "maxHeight": 9.5
+   },
+   "zones": [
+    {
+     "id": "public",
+     "name": {
+      "en": "Entry",
+      "fr": "Accueil"
+     },
+     "color": "#2BB3A3",
+     "privacy": "public"
+    },
+    {
+     "id": "day",
+     "name": {
+      "en": "Day",
+      "fr": "Jour"
+     },
+     "color": "#F2A541",
+     "privacy": "semi-private"
+    },
+    {
+     "id": "night",
+     "name": {
+      "en": "Night",
+      "fr": "Nuit"
+     },
+     "color": "#4C6EF5",
+     "privacy": "private"
+    },
+    {
+     "id": "service",
+     "name": {
+      "en": "Services",
+      "fr": "Services"
+     },
+     "color": "#868E96",
+     "privacy": "semi-private"
+    },
+    {
+     "id": "outdoor",
+     "name": {
+      "en": "Outdoor",
+      "fr": "Extérieur"
+     },
+     "color": "#51CF66",
+     "privacy": "semi-private"
+    }
+   ],
+   "levels": [
+    {
+     "id": "ground",
+     "name": {
+      "en": "Ground floor",
+      "fr": "Rez-de-chaussée"
+     },
+     "elevation": 0
+    },
+    {
+     "id": "upper",
+     "name": {
+      "en": "Upper floor",
+      "fr": "Étage"
+     },
+     "elevation": 3
+    }
+   ],
+   "rooms": [
+    {
+     "id": "entry",
+     "name": {
+      "en": "Entry",
+      "fr": "Entrée"
+     },
+     "area": 6,
+     "zone": "public",
+     "level": "ground",
+     "isEntrance": true,
+     "requirements": [
+      {
+       "category": "furniture",
+       "text": {
+        "en": "Closet",
+        "fr": "Garde-robe"
+       },
+       "priority": "required"
+      }
+     ]
+    },
+    {
+     "id": "living",
+     "name": {
+      "en": "Living room",
+      "fr": "Séjour"
+     },
+     "area": 22,
+     "zone": "day",
+     "level": "ground",
+     "orientation": [
+      "south"
+     ]
+    },
+    {
+     "id": "kitchen",
+     "name": {
+      "en": "Kitchen",
+      "fr": "Cuisine"
+     },
+     "area": 15,
+     "zone": "day",
+     "level": "ground",
+     "requirements": [
+      {
+       "category": "furniture",
+       "text": {
+        "en": "Island",
+        "fr": "Îlot"
+       },
+       "priority": "wanted"
+      }
+     ]
+    },
+    {
+     "id": "dining",
+     "name": {
+      "en": "Dining room",
+      "fr": "Salle à manger"
+     },
+     "area": 12,
+     "zone": "day",
+     "level": "ground"
+    },
+    {
+     "id": "office",
+     "name": {
+      "en": "Office",
+      "fr": "Bureau"
+     },
+     "area": 9,
+     "zone": "day",
+     "level": "ground"
+    },
+    {
+     "id": "powder-room",
+     "name": {
+      "en": "Powder room",
+      "fr": "Salle d'eau"
+     },
+     "area": 3,
+     "zone": "service",
+     "level": "ground"
+    },
+    {
+     "id": "laundry",
+     "name": {
+      "en": "Laundry",
+      "fr": "Buanderie"
+     },
+     "area": 5,
+     "zone": "service",
+     "level": "ground"
+    },
+    {
+     "id": "garage",
+     "name": {
+      "en": "Garage",
+      "fr": "Garage"
+     },
+     "area": 24,
+     "zone": "service",
+     "level": "ground",
+     "exterior": true
+    },
+    {
+     "id": "stair",
+     "name": {
+      "en": "Stair",
+      "fr": "Escalier"
+     },
+     "area": 7,
+     "vertical": "stair"
+    },
+    {
+     "id": "main-bedroom",
+     "name": {
+      "en": "Main bedroom",
+      "fr": "Chambre principale"
+     },
+     "area": 16,
+     "zone": "night",
+     "level": "upper"
+    },
+    {
+     "id": "walk-in",
+     "name": {
+      "en": "Walk-in closet",
+      "fr": "Walk-in"
+     },
+     "area": 5,
+     "zone": "night",
+     "level": "upper"
+    },
+    {
+     "id": "ensuite",
+     "name": {
+      "en": "Ensuite bathroom",
+      "fr": "Salle de bain attenante"
+     },
+     "area": 8,
+     "zone": "night",
+     "level": "upper"
+    },
+    {
+     "id": "bedroom",
+     "name": {
+      "en": "Bedroom",
+      "fr": "Chambre"
+     },
+     "area": 11,
+     "zone": "night",
+     "level": "upper",
+     "count": 2
+    },
+    {
+     "id": "bathroom",
+     "name": {
+      "en": "Bathroom",
+      "fr": "Salle de bain"
+     },
+     "area": 6,
+     "zone": "night",
+     "level": "upper"
+    }
+   ],
+   "links": [
+    {
+     "a": "entry",
+     "b": "living",
+     "relation": "required",
+     "kind": "opening"
+    },
+    {
+     "a": "entry",
+     "b": "stair",
+     "relation": "required"
+    },
+    {
+     "a": "entry",
+     "b": "powder-room",
+     "relation": "wanted",
+     "kind": "door"
+    },
+    {
+     "a": "entry",
+     "b": "office",
+     "relation": "wanted",
+     "kind": "door"
+    },
+    {
+     "a": "living",
+     "b": "dining",
+     "relation": "required",
+     "kind": "opening"
+    },
+    {
+     "a": "dining",
+     "b": "kitchen",
+     "relation": "required",
+     "kind": "opening"
+    },
+    {
+     "a": "kitchen",
+     "b": "garage",
+     "relation": "wanted",
+     "kind": "door",
+     "note": {
+      "en": "Groceries",
+      "fr": "Épicerie"
+     }
+    },
+    {
+     "a": "kitchen",
+     "b": "laundry",
+     "relation": "wanted"
+    },
+    {
+     "a": "office",
+     "b": "living",
+     "relation": "avoid",
+     "kind": "acoustic"
+    },
+    {
+     "a": "stair",
+     "b": "main-bedroom",
+     "relation": "wanted"
+    },
+    {
+     "a": "stair",
+     "b": "bedroom",
+     "relation": "required"
+    },
+    {
+     "a": "stair",
+     "b": "bathroom",
+     "relation": "wanted"
+    },
+    {
+     "a": "main-bedroom",
+     "b": "walk-in",
+     "relation": "required",
+     "kind": "door"
+    },
+    {
+     "a": "main-bedroom",
+     "b": "ensuite",
+     "relation": "required",
+     "kind": "door"
+    },
+    {
+     "a": "bedroom",
+     "b": "bathroom",
+     "relation": "required"
+    }
+   ]
+  }
+ },
+ {
+  "id": "triplex",
+  "type": "multiplex",
+  "name": {
+   "en": "Triplex",
+   "fr": "Triplex"
+  },
+  "description": {
+   "en": "Three stacked dwellings, one per floor, shared stair, basement storage.",
+   "fr": "Trois logements superposés, un par étage, escalier commun, rangements au sous-sol."
+  },
+  "programme": {
+   "format": "aggioassistant.programme/1",
+   "project": {
+    "name": {
+     "en": "Triplex",
+     "fr": "Triplex"
+    },
+    "type": "multiplex",
+    "streetSide": "south",
+    "grossFactor": 1.12
+   },
+   "site": {
+    "frontage": 7.6,
+    "depth": 30,
+    "setbacks": {
+     "front": 3,
+     "rear": 9,
+     "left": 0,
+     "right": 0
+    },
+    "maxStoreys": 3,
+    "maxCoverage": 0.7,
+    "parkingPerUnit": 0.5
+   },
+   "zones": [
+    {
+     "id": "common",
+     "name": {
+      "en": "Common areas",
+      "fr": "Communs"
+     },
+     "color": "#2BB3A3",
+     "privacy": "public"
+    },
+    {
+     "id": "units",
+     "name": {
+      "en": "Dwellings",
+      "fr": "Logements"
+     },
+     "color": "#4C6EF5",
+     "privacy": "private"
+    },
+    {
+     "id": "service",
+     "name": {
+      "en": "Services",
+      "fr": "Services"
+     },
+     "color": "#868E96",
+     "privacy": "semi-private"
+    },
+    {
+     "id": "outdoor",
+     "name": {
+      "en": "Outdoor",
+      "fr": "Extérieur"
+     },
+     "color": "#51CF66",
+     "privacy": "semi-private"
+    },
+    {
+     "id": "parking",
+     "name": {
+      "en": "Parking",
+      "fr": "Stationnement"
+     },
+     "color": "#495057",
+     "privacy": "semi-private"
+    }
+   ],
+   "levels": [
+    {
+     "id": "basement",
+     "name": {
+      "en": "Basement",
+      "fr": "Sous-sol"
+     },
+     "elevation": -2.4
+    },
+    {
+     "id": "ground",
+     "name": {
+      "en": "Ground floor",
+      "fr": "Rez-de-chaussée"
+     },
+     "elevation": 0
+    },
+    {
+     "id": "second",
+     "name": {
+      "en": "2nd floor",
+      "fr": "2e étage"
+     },
+     "elevation": 3
+    },
+    {
+     "id": "third",
+     "name": {
+      "en": "3rd floor",
+      "fr": "3e étage"
+     },
+     "elevation": 6
+    }
+   ],
+   "rooms": [
+    {
+     "id": "vestibule",
+     "name": {
+      "en": "Shared vestibule",
+      "fr": "Vestibule commun"
+     },
+     "area": 6,
+     "zone": "common",
+     "level": "ground",
+     "isEntrance": true
+    },
+    {
+     "id": "unit-ground",
+     "name": {
+      "en": "Dwelling 5½",
+      "fr": "Logement 5½"
+     },
+     "area": 100,
+     "zone": "units",
+     "level": "ground",
+     "unit": true
+    },
+    {
+     "id": "unit-second",
+     "name": {
+      "en": "Dwelling 4½",
+      "fr": "Logement 4½"
+     },
+     "area": 85,
+     "zone": "units",
+     "level": "second",
+     "unit": true
+    },
+    {
+     "id": "unit-third",
+     "name": {
+      "en": "Dwelling 4½",
+      "fr": "Logement 4½"
+     },
+     "area": 85,
+     "zone": "units",
+     "level": "third",
+     "unit": true
+    },
+    {
+     "id": "stair",
+     "name": {
+      "en": "Shared stair",
+      "fr": "Escalier commun"
+     },
+     "area": 8,
+     "zone": "common",
+     "vertical": "stair"
+    },
+    {
+     "id": "lockers",
+     "name": {
+      "en": "Storage lockers",
+      "fr": "Rangements (casiers)"
+     },
+     "area": 12,
+     "zone": "service",
+     "level": "basement"
+    },
+    {
+     "id": "mechanical",
+     "name": {
+      "en": "Mechanical room",
+      "fr": "Local technique"
+     },
+     "area": 8,
+     "zone": "service",
+     "level": "basement"
+    },
+    {
+     "id": "yard",
+     "name": {
+      "en": "Back yard",
+      "fr": "Cour arrière"
+     },
+     "area": 60,
+     "zone": "outdoor",
+     "level": "ground",
+     "exterior": true
+    },
+    {
+     "id": "parking",
+     "name": {
+      "en": "Parking (3 spaces)",
+      "fr": "Stationnement (3 cases)"
+     },
+     "area": 40,
+     "zone": "parking",
+     "level": "ground",
+     "exterior": true
+    }
+   ],
+   "links": [
+    {
+     "a": "vestibule",
+     "b": "stair",
+     "relation": "required",
+     "kind": "door"
+    },
+    {
+     "a": "vestibule",
+     "b": "unit-ground",
+     "relation": "required",
+     "kind": "door"
+    },
+    {
+     "a": "stair",
+     "b": "unit-second",
+     "relation": "required",
+     "kind": "door"
+    },
+    {
+     "a": "stair",
+     "b": "unit-third",
+     "relation": "required",
+     "kind": "door"
+    },
+    {
+     "a": "stair",
+     "b": "lockers",
+     "relation": "wanted"
+    },
+    {
+     "a": "stair",
+     "b": "mechanical",
+     "relation": "wanted"
+    },
+    {
+     "a": "unit-ground",
+     "b": "yard",
+     "relation": "wanted",
+     "kind": "door"
+    },
+    {
+     "a": "vestibule",
+     "b": "parking",
+     "relation": "indirect"
+    }
+   ]
+  }
+ },
+ {
+  "id": "sixplex",
+  "type": "multiplex",
+  "name": {
+   "en": "Sixplex",
+   "fr": "Sixplex"
+  },
+  "description": {
+   "en": "Six dwellings, two per floor on three floors, hall and shared stair.",
+   "fr": "Six logements, deux par étage sur trois étages, hall et escalier commun."
+  },
+  "programme": {
+   "format": "aggioassistant.programme/1",
+   "project": {
+    "name": {
+     "en": "Sixplex",
+     "fr": "Sixplex"
+    },
+    "type": "multiplex",
+    "streetSide": "south",
+    "grossFactor": 1.15
+   },
+   "site": {
+    "frontage": 16,
+    "depth": 32,
+    "setbacks": {
+     "front": 3,
+     "rear": 9,
+     "left": 1.5,
+     "right": 1.5
+    },
+    "maxStoreys": 3,
+    "maxCoverage": 0.6,
+    "parkingPerUnit": 0.5
+   },
+   "zones": [
+    {
+     "id": "common",
+     "name": {
+      "en": "Common areas",
+      "fr": "Communs"
+     },
+     "color": "#2BB3A3",
+     "privacy": "public"
+    },
+    {
+     "id": "units",
+     "name": {
+      "en": "Dwellings",
+      "fr": "Logements"
+     },
+     "color": "#4C6EF5",
+     "privacy": "private"
+    },
+    {
+     "id": "service",
+     "name": {
+      "en": "Services",
+      "fr": "Services"
+     },
+     "color": "#868E96",
+     "privacy": "semi-private"
+    },
+    {
+     "id": "outdoor",
+     "name": {
+      "en": "Outdoor",
+      "fr": "Extérieur"
+     },
+     "color": "#51CF66",
+     "privacy": "semi-private"
+    },
+    {
+     "id": "parking",
+     "name": {
+      "en": "Parking",
+      "fr": "Stationnement"
+     },
+     "color": "#495057",
+     "privacy": "semi-private"
+    }
+   ],
+   "levels": [
+    {
+     "id": "ground",
+     "name": {
+      "en": "Ground floor",
+      "fr": "Rez-de-chaussée"
+     },
+     "elevation": 0
+    },
+    {
+     "id": "typical",
+     "name": {
+      "en": "2nd and 3rd floors",
+      "fr": "2e et 3e étages"
+     },
+     "elevation": 3,
+     "count": 2
+    }
+   ],
+   "rooms": [
+    {
+     "id": "hall",
+     "name": {
+      "en": "Entrance hall",
+      "fr": "Hall d'entrée"
+     },
+     "area": 10,
+     "zone": "common",
+     "level": "ground",
+     "isEntrance": true,
+     "requirements": [
+      {
+       "category": "furniture",
+       "text": {
+        "en": "Mailboxes",
+        "fr": "Boîtes aux lettres"
+       },
+       "priority": "required"
+      }
+     ]
+    },
+    {
+     "id": "unit-ground",
+     "name": {
+      "en": "Dwelling 4½",
+      "fr": "Logement 4½"
+     },
+     "area": 80,
+     "zone": "units",
+     "level": "ground",
+     "count": 2,
+     "unit": true
+    },
+    {
+     "id": "waste",
+     "name": {
+      "en": "Waste room",
+      "fr": "Local à déchets"
+     },
+     "area": 5,
+     "zone": "service",
+     "level": "ground"
+    },
+    {
+     "id": "lockers",
+     "name": {
+      "en": "Storage lockers",
+      "fr": "Rangements"
+     },
+     "area": 15,
+     "zone": "service",
+     "level": "ground"
+    },
+    {
+     "id": "mechanical",
+     "name": {
+      "en": "Mechanical room",
+      "fr": "Local technique"
+     },
+     "area": 8,
+     "zone": "service",
+     "level": "ground"
+    },
+    {
+     "id": "yard",
+     "name": {
+      "en": "Back yard",
+      "fr": "Cour arrière"
+     },
+     "area": 80,
+     "zone": "outdoor",
+     "level": "ground",
+     "exterior": true
+    },
+    {
+     "id": "parking",
+     "name": {
+      "en": "Parking (6 spaces)",
+      "fr": "Stationnement (6 cases)"
+     },
+     "area": 80,
+     "zone": "parking",
+     "level": "ground",
+     "exterior": true
+    },
+    {
+     "id": "stair",
+     "name": {
+      "en": "Shared stair",
+      "fr": "Escalier commun"
+     },
+     "area": 10,
+     "zone": "common",
+     "vertical": "stair"
+    },
+    {
+     "id": "landing",
+     "name": {
+      "en": "Landing",
+      "fr": "Palier"
+     },
+     "area": 8,
+     "zone": "common",
+     "level": "typical"
+    },
+    {
+     "id": "unit-typical",
+     "name": {
+      "en": "Dwelling 4½",
+      "fr": "Logement 4½"
+     },
+     "area": 80,
+     "zone": "units",
+     "level": "typical",
+     "count": 2,
+     "unit": true
+    }
+   ],
+   "links": [
+    {
+     "a": "hall",
+     "b": "stair",
+     "relation": "required",
+     "kind": "opening"
+    },
+    {
+     "a": "hall",
+     "b": "unit-ground",
+     "relation": "required",
+     "kind": "door"
+    },
+    {
+     "a": "hall",
+     "b": "waste",
+     "relation": "wanted",
+     "kind": "door"
+    },
+    {
+     "a": "hall",
+     "b": "lockers",
+     "relation": "wanted"
+    },
+    {
+     "a": "lockers",
+     "b": "mechanical",
+     "relation": "wanted"
+    },
+    {
+     "a": "hall",
+     "b": "parking",
+     "relation": "wanted"
+    },
+    {
+     "a": "unit-ground",
+     "b": "yard",
+     "relation": "wanted",
+     "kind": "door"
+    },
+    {
+     "a": "unit-ground",
+     "b": "mechanical",
+     "relation": "avoid",
+     "kind": "acoustic"
+    },
+    {
+     "a": "stair",
+     "b": "landing",
+     "relation": "required",
+     "kind": "opening"
+    },
+    {
+     "a": "landing",
+     "b": "unit-typical",
+     "relation": "required",
+     "kind": "door"
+    }
+   ]
+  }
+ },
+ {
+  "id": "tower-10",
+  "type": "apartment-tower",
+  "name": {
+   "en": "10-storey apartment tower",
+   "fr": "Tour de 10 étages"
+  },
+  "description": {
+   "en": "Underground parking, shared rooms on the ground floor, 9 typical floors of 6 dwellings.",
+   "fr": "Stationnement souterrain, salles communes au rez-de-chaussée, 9 étages types de 6 logements."
+  },
+  "programme": {
+   "format": "aggioassistant.programme/1",
+   "project": {
+    "name": {
+     "en": "10-storey apartment tower",
+     "fr": "Tour de 10 étages"
+    },
+    "type": "apartment-tower",
+    "streetSide": "south",
+    "grossFactor": 1.2
+   },
+   "site": {
+    "frontage": 40,
+    "depth": 50,
+    "setbacks": {
+     "front": 5,
+     "rear": 8,
+     "left": 4,
+     "right": 4
+    },
+    "maxStoreys": 10,
+    "maxCoverage": 0.5,
+    "maxFloorAreaRatio": 5,
+    "parkingPerUnit": 1
+   },
+   "zones": [
+    {
+     "id": "common",
+     "name": {
+      "en": "Common areas",
+      "fr": "Communs"
+     },
+     "color": "#2BB3A3",
+     "privacy": "public"
+    },
+    {
+     "id": "retail",
+     "name": {
+      "en": "Retail",
+      "fr": "Commerces"
+     },
+     "color": "#F2A541",
+     "privacy": "public"
+    },
+    {
+     "id": "amenity",
+     "name": {
+      "en": "Amenities",
+      "fr": "Aménités"
+     },
+     "color": "#9C36B5",
+     "privacy": "semi-private"
+    },
+    {
+     "id": "units",
+     "name": {
+      "en": "Dwellings",
+      "fr": "Logements"
+     },
+     "color": "#4C6EF5",
+     "privacy": "private"
+    },
+    {
+     "id": "service",
+     "name": {
+      "en": "Technical services",
+      "fr": "Services techniques"
+     },
+     "color": "#868E96",
+     "privacy": "semi-private"
+    },
+    {
+     "id": "parking",
+     "name": {
+      "en": "Parking",
+      "fr": "Stationnement"
+     },
+     "color": "#495057",
+     "privacy": "semi-private"
+    }
+   ],
+   "levels": [
+    {
+     "id": "parking",
+     "name": {
+      "en": "Parking level",
+      "fr": "Stationnement"
+     },
+     "elevation": -3.5
+    },
+    {
+     "id": "ground",
+     "name": {
+      "en": "Ground floor",
+      "fr": "Rez-de-chaussée"
+     },
+     "elevation": 0
+    },
+    {
+     "id": "typical",
+     "name": {
+      "en": "Floors 2 to 10",
+      "fr": "Étages 2 à 10"
+     },
+     "elevation": 4.5,
+     "count": 9
+    }
+   ],
+   "rooms": [
+    {
+     "id": "garage",
+     "name": {
+      "en": "Underground parking",
+      "fr": "Stationnement souterrain"
+     },
+     "area": 1500,
+     "zone": "parking",
+     "level": "parking",
+     "exterior": true
+    },
+    {
+     "id": "lockers",
+     "name": {
+      "en": "Storage lockers",
+      "fr": "Casiers de rangement"
+     },
+     "area": 160,
+     "zone": "service",
+     "level": "parking"
+    },
+    {
+     "id": "mechanical",
+     "name": {
+      "en": "Mechanical room",
+      "fr": "Salle mécanique"
+     },
+     "area": 60,
+     "zone": "service",
+     "level": "parking"
+    },
+    {
+     "id": "electrical",
+     "name": {
+      "en": "Electrical room",
+      "fr": "Salle électrique"
+     },
+     "area": 25,
+     "zone": "service",
+     "level": "parking"
+    },
+    {
+     "id": "hall",
+     "name": {
+      "en": "Entrance hall",
+      "fr": "Hall d'entrée"
+     },
+     "area": 80,
+     "zone": "common",
+     "level": "ground",
+     "isEntrance": true
+    },
+    {
+     "id": "mail",
+     "name": {
+      "en": "Mail room",
+      "fr": "Salle du courrier"
+     },
+     "area": 15,
+     "zone": "common",
+     "level": "ground"
+    },
+    {
+     "id": "management",
+     "name": {
+      "en": "Management office",
+      "fr": "Bureau de gestion"
+     },
+     "area": 15,
+     "zone": "common",
+     "level": "ground"
+    },
+    {
+     "id": "lounge",
+     "name": {
+      "en": "Common lounge",
+      "fr": "Salle commune"
+     },
+     "area": 90,
+     "zone": "amenity",
+     "level": "ground"
+    },
+    {
+     "id": "gym",
+     "name": {
+      "en": "Gym",
+      "fr": "Salle d'entraînement"
+     },
+     "area": 70,
+     "zone": "amenity",
+     "level": "ground"
+    },
+    {
+     "id": "waste",
+     "name": {
+      "en": "Waste and recycling",
+      "fr": "Déchets et recyclage"
+     },
+     "area": 25,
+     "zone": "service",
+     "level": "ground"
+    },
+    {
+     "id": "bikes",
+     "name": {
+      "en": "Bike room",
+      "fr": "Local à vélos"
+     },
+     "area": 60,
+     "zone": "service",
+     "level": "ground"
+    },
+    {
+     "id": "elevators",
+     "name": {
+      "en": "Elevators (2)",
+      "fr": "Ascenseurs (2)"
+     },
+     "area": 12,
+     "zone": "common",
+     "vertical": "elevator"
+    },
+    {
+     "id": "stair-a",
+     "name": {
+      "en": "Exit stair A",
+      "fr": "Escalier d'issue A"
+     },
+     "area": 15,
+     "zone": "common",
+     "vertical": "stair"
+    },
+    {
+     "id": "stair-b",
+     "name": {
+      "en": "Exit stair B",
+      "fr": "Escalier d'issue B"
+     },
+     "area": 15,
+     "zone": "common",
+     "vertical": "stair"
+    },
+    {
+     "id": "corridor",
+     "name": {
+      "en": "Corridor",
+      "fr": "Corridor"
+     },
+     "area": 70,
+     "zone": "common",
+     "level": "typical"
+    },
+    {
+     "id": "chute",
+     "name": {
+      "en": "Waste chute",
+      "fr": "Chute à déchets"
+     },
+     "area": 2,
+     "zone": "service",
+     "level": "typical"
+    },
+    {
+     "id": "studio",
+     "name": {
+      "en": "Studio",
+      "fr": "Studio"
+     },
+     "area": 40,
+     "zone": "units",
+     "level": "typical",
+     "unit": true
+    },
+    {
+     "id": "unit-3",
+     "name": {
+      "en": "Dwelling 3½",
+      "fr": "Logement 3½"
+     },
+     "area": 55,
+     "zone": "units",
+     "level": "typical",
+     "count": 2,
+     "unit": true
+    },
+    {
+     "id": "unit-4",
+     "name": {
+      "en": "Dwelling 4½",
+      "fr": "Logement 4½"
+     },
+     "area": 75,
+     "zone": "units",
+     "level": "typical",
+     "count": 2,
+     "unit": true
+    },
+    {
+     "id": "unit-5",
+     "name": {
+      "en": "Dwelling 5½",
+      "fr": "Logement 5½"
+     },
+     "area": 95,
+     "zone": "units",
+     "level": "typical",
+     "unit": true,
+     "orientation": [
+      "south"
+     ]
+    }
+   ],
+   "links": [
+    {
+     "a": "garage",
+     "b": "elevators",
+     "relation": "required"
+    },
+    {
+     "a": "garage",
+     "b": "stair-a",
+     "relation": "required"
+    },
+    {
+     "a": "garage",
+     "b": "lockers",
+     "relation": "wanted"
+    },
+    {
+     "a": "mechanical",
+     "b": "electrical",
+     "relation": "wanted"
+    },
+    {
+     "a": "hall",
+     "b": "elevators",
+     "relation": "required",
+     "kind": "opening"
+    },
+    {
+     "a": "hall",
+     "b": "mail",
+     "relation": "required",
+     "kind": "opening"
+    },
+    {
+     "a": "hall",
+     "b": "management",
+     "relation": "wanted",
+     "kind": "door"
+    },
+    {
+     "a": "hall",
+     "b": "lounge",
+     "relation": "wanted"
+    },
+    {
+     "a": "lounge",
+     "b": "gym",
+     "relation": "wanted"
+    },
+    {
+     "a": "bikes",
+     "b": "elevators",
+     "relation": "wanted"
+    },
+    {
+     "a": "waste",
+     "b": "hall",
+     "relation": "avoid"
+    },
+    {
+     "a": "waste",
+     "b": "stair-b",
+     "relation": "wanted"
+    },
+    {
+     "a": "corridor",
+     "b": "elevators",
+     "relation": "required",
+     "kind": "opening"
+    },
+    {
+     "a": "corridor",
+     "b": "stair-a",
+     "relation": "required",
+     "kind": "door"
+    },
+    {
+     "a": "corridor",
+     "b": "stair-b",
+     "relation": "required",
+     "kind": "door"
+    },
+    {
+     "a": "corridor",
+     "b": "chute",
+     "relation": "wanted",
+     "kind": "door"
+    },
+    {
+     "a": "corridor",
+     "b": "studio",
+     "relation": "required",
+     "kind": "door"
+    },
+    {
+     "a": "corridor",
+     "b": "unit-3",
+     "relation": "required",
+     "kind": "door"
+    },
+    {
+     "a": "corridor",
+     "b": "unit-4",
+     "relation": "required",
+     "kind": "door"
+    },
+    {
+     "a": "corridor",
+     "b": "unit-5",
+     "relation": "required",
+     "kind": "door"
+    },
+    {
+     "a": "elevators",
+     "b": "unit-5",
+     "relation": "avoid",
+     "kind": "acoustic"
+    }
+   ]
+  }
+ },
+ {
+  "id": "tower-16-mixed",
+  "type": "apartment-tower",
+  "name": {
+   "en": "16-storey mixed-use tower",
+   "fr": "Tour mixte de 16 étages"
+  },
+  "description": {
+   "en": "Retail on the ground floor, an amenity floor, 13 typical floors of 8 dwellings, roof terrace.",
+   "fr": "Commerces au rez-de-chaussée, un étage d'aménités, 13 étages types de 8 logements, toit-terrasse."
+  },
+  "programme": {
+   "format": "aggioassistant.programme/1",
+   "project": {
+    "name": {
+     "en": "16-storey mixed-use tower",
+     "fr": "Tour mixte de 16 étages"
+    },
+    "type": "apartment-tower",
+    "streetSide": "south",
+    "grossFactor": 1.22
+   },
+   "site": {
+    "frontage": 45,
+    "depth": 55,
+    "setbacks": {
+     "front": 5,
+     "rear": 8,
+     "left": 3,
+     "right": 3
+    },
+    "maxStoreys": 16,
+    "maxCoverage": 0.6,
+    "maxFloorAreaRatio": 8,
+    "parkingPerUnit": 0.75
+   },
+   "zones": [
+    {
+     "id": "common",
+     "name": {
+      "en": "Common areas",
+      "fr": "Communs"
+     },
+     "color": "#2BB3A3",
+     "privacy": "public"
+    },
+    {
+     "id": "retail",
+     "name": {
+      "en": "Retail",
+      "fr": "Commerces"
+     },
+     "color": "#F2A541",
+     "privacy": "public"
+    },
+    {
+     "id": "amenity",
+     "name": {
+      "en": "Amenities",
+      "fr": "Aménités"
+     },
+     "color": "#9C36B5",
+     "privacy": "semi-private"
+    },
+    {
+     "id": "units",
+     "name": {
+      "en": "Dwellings",
+      "fr": "Logements"
+     },
+     "color": "#4C6EF5",
+     "privacy": "private"
+    },
+    {
+     "id": "service",
+     "name": {
+      "en": "Technical services",
+      "fr": "Services techniques"
+     },
+     "color": "#868E96",
+     "privacy": "semi-private"
+    },
+    {
+     "id": "parking",
+     "name": {
+      "en": "Parking",
+      "fr": "Stationnement"
+     },
+     "color": "#495057",
+     "privacy": "semi-private"
+    }
+   ],
+   "levels": [
+    {
+     "id": "parking",
+     "name": {
+      "en": "Parking levels",
+      "fr": "Stationnement"
+     },
+     "elevation": -7,
+     "count": 2
+    },
+    {
+     "id": "ground",
+     "name": {
+      "en": "Ground floor",
+      "fr": "Rez-de-chaussée"
+     },
+     "elevation": 0
+    },
+    {
+     "id": "amenity",
+     "name": {
+      "en": "Amenity floor",
+      "fr": "Étage des aménités"
+     },
+     "elevation": 5
+    },
+    {
+     "id": "typical",
+     "name": {
+      "en": "Floors 3 to 15",
+      "fr": "Étages 3 à 15"
+     },
+     "elevation": 8.5,
+     "count": 13
+    },
+    {
+     "id": "roof",
+     "name": {
+      "en": "Roof",
+      "fr": "Toit"
+     },
+     "elevation": 47.5
+    }
+   ],
+   "rooms": [
+    {
+     "id": "garage",
+     "name": {
+      "en": "Underground parking",
+      "fr": "Stationnement souterrain"
+     },
+     "area": 1800,
+     "zone": "parking",
+     "level": "parking",
+     "exterior": true
+    },
+    {
+     "id": "lockers",
+     "name": {
+      "en": "Storage lockers",
+      "fr": "Casiers de rangement"
+     },
+     "area": 100,
+     "zone": "service",
+     "level": "parking"
+    },
+    {
+     "id": "mechanical",
+     "name": {
+      "en": "Mechanical room",
+      "fr": "Salle mécanique"
+     },
+     "area": 80,
+     "zone": "service",
+     "level": "parking"
+    },
+    {
+     "id": "hall",
+     "name": {
+      "en": "Residential lobby",
+      "fr": "Hall résidentiel"
+     },
+     "area": 100,
+     "zone": "common",
+     "level": "ground",
+     "isEntrance": true
+    },
+    {
+     "id": "mail",
+     "name": {
+      "en": "Mail room",
+      "fr": "Salle du courrier"
+     },
+     "area": 20,
+     "zone": "common",
+     "level": "ground"
+    },
+    {
+     "id": "retail",
+     "name": {
+      "en": "Retail space",
+      "fr": "Local commercial"
+     },
+     "area": 250,
+     "zone": "retail",
+     "level": "ground",
+     "count": 2,
+     "isEntrance": true,
+     "orientation": [
+      "south"
+     ]
+    },
+    {
+     "id": "loading",
+     "name": {
+      "en": "Loading and waste",
+      "fr": "Quai de livraison et déchets"
+     },
+     "area": 60,
+     "zone": "service",
+     "level": "ground"
+    },
+    {
+     "id": "bikes",
+     "name": {
+      "en": "Bike room",
+      "fr": "Local à vélos"
+     },
+     "area": 80,
+     "zone": "service",
+     "level": "ground"
+    },
+    {
+     "id": "electrical",
+     "name": {
+      "en": "Electrical room",
+      "fr": "Salle électrique"
+     },
+     "area": 30,
+     "zone": "service",
+     "level": "ground"
+    },
+    {
+     "id": "lounge",
+     "name": {
+      "en": "Common lounge",
+      "fr": "Salle commune"
+     },
+     "area": 150,
+     "zone": "amenity",
+     "level": "amenity"
+    },
+    {
+     "id": "gym",
+     "name": {
+      "en": "Gym",
+      "fr": "Salle d'entraînement"
+     },
+     "area": 120,
+     "zone": "amenity",
+     "level": "amenity"
+    },
+    {
+     "id": "pool",
+     "name": {
+      "en": "Pool",
+      "fr": "Piscine"
+     },
+     "area": 250,
+     "zone": "amenity",
+     "level": "amenity"
+    },
+    {
+     "id": "cowork",
+     "name": {
+      "en": "Shared workspace",
+      "fr": "Espace de travail partagé"
+     },
+     "area": 80,
+     "zone": "amenity",
+     "level": "amenity"
+    },
+    {
+     "id": "terrace",
+     "name": {
+      "en": "Terrace",
+      "fr": "Terrasse"
+     },
+     "area": 300,
+     "zone": "amenity",
+     "level": "amenity",
+     "exterior": true
+    },
+    {
+     "id": "elevators",
+     "name": {
+      "en": "Residential elevators (3)",
+      "fr": "Ascenseurs résidentiels (3)"
+     },
+     "area": 18,
+     "zone": "common",
+     "vertical": "elevator"
+    },
+    {
+     "id": "stair-a",
+     "name": {
+      "en": "Exit stair A",
+      "fr": "Escalier d'issue A"
+     },
+     "area": 15,
+     "zone": "common",
+     "vertical": "stair"
+    },
+    {
+     "id": "stair-b",
+     "name": {
+      "en": "Exit stair B",
+      "fr": "Escalier d'issue B"
+     },
+     "area": 15,
+     "zone": "common",
+     "vertical": "stair"
+    },
+    {
+     "id": "corridor",
+     "name": {
+      "en": "Corridor",
+      "fr": "Corridor"
+     },
+     "area": 90,
+     "zone": "common",
+     "level": "typical"
+    },
+    {
+     "id": "studio",
+     "name": {
+      "en": "Studio",
+      "fr": "Studio"
+     },
+     "area": 38,
+     "zone": "units",
+     "level": "typical",
+     "count": 2,
+     "unit": true
+    },
+    {
+     "id": "unit-3",
+     "name": {
+      "en": "Dwelling 3½",
+      "fr": "Logement 3½"
+     },
+     "area": 52,
+     "zone": "units",
+     "level": "typical",
+     "count": 3,
+     "unit": true
+    },
+    {
+     "id": "unit-4",
+     "name": {
+      "en": "Dwelling 4½",
+      "fr": "Logement 4½"
+     },
+     "area": 72,
+     "zone": "units",
+     "level": "typical",
+     "count": 2,
+     "unit": true
+    },
+    {
+     "id": "unit-5",
+     "name": {
+      "en": "Dwelling 5½",
+      "fr": "Logement 5½"
+     },
+     "area": 92,
+     "zone": "units",
+     "level": "typical",
+     "unit": true
+    },
+    {
+     "id": "roof-terrace",
+     "name": {
+      "en": "Roof terrace",
+      "fr": "Terrasse sur le toit"
+     },
+     "area": 400,
+     "zone": "amenity",
+     "level": "roof",
+     "exterior": true
+    },
+    {
+     "id": "roof-mechanical",
+     "name": {
+      "en": "Rooftop mechanical",
+      "fr": "Mécanique de toit"
+     },
+     "area": 150,
+     "zone": "service",
+     "level": "roof"
+    }
+   ],
+   "links": [
+    {
+     "a": "garage",
+     "b": "elevators",
+     "relation": "required"
+    },
+    {
+     "a": "garage",
+     "b": "stair-a",
+     "relation": "required"
+    },
+    {
+     "a": "garage",
+     "b": "lockers",
+     "relation": "wanted"
+    },
+    {
+     "a": "lockers",
+     "b": "mechanical",
+     "relation": "wanted"
+    },
+    {
+     "a": "hall",
+     "b": "elevators",
+     "relation": "required",
+     "kind": "opening"
+    },
+    {
+     "a": "hall",
+     "b": "mail",
+     "relation": "required",
+     "kind": "opening"
+    },
+    {
+     "a": "hall",
+     "b": "bikes",
+     "relation": "wanted"
+    },
+    {
+     "a": "retail",
+     "b": "hall",
+     "relation": "indirect",
+     "note": {
+      "en": "Separate entrances",
+      "fr": "Entrées séparées"
+     }
+    },
+    {
+     "a": "retail",
+     "b": "loading",
+     "relation": "wanted",
+     "kind": "door"
+    },
+    {
+     "a": "loading",
+     "b": "elevators",
+     "relation": "wanted"
+    },
+    {
+     "a": "loading",
+     "b": "electrical",
+     "relation": "wanted"
+    },
+    {
+     "a": "elevators",
+     "b": "lounge",
+     "relation": "required",
+     "kind": "opening"
+    },
+    {
+     "a": "lounge",
+     "b": "gym",
+     "relation": "wanted"
+    },
+    {
+     "a": "gym",
+     "b": "pool",
+     "relation": "wanted"
+    },
+    {
+     "a": "lounge",
+     "b": "terrace",
+     "relation": "required",
+     "kind": "opening"
+    },
+    {
+     "a": "lounge",
+     "b": "cowork",
+     "relation": "wanted"
+    },
+    {
+     "a": "pool",
+     "b": "cowork",
+     "relation": "avoid",
+     "kind": "acoustic"
+    },
+    {
+     "a": "corridor",
+     "b": "elevators",
+     "relation": "required",
+     "kind": "opening"
+    },
+    {
+     "a": "corridor",
+     "b": "stair-a",
+     "relation": "required",
+     "kind": "door"
+    },
+    {
+     "a": "corridor",
+     "b": "stair-b",
+     "relation": "required",
+     "kind": "door"
+    },
+    {
+     "a": "corridor",
+     "b": "studio",
+     "relation": "required",
+     "kind": "door"
+    },
+    {
+     "a": "corridor",
+     "b": "unit-3",
+     "relation": "required",
+     "kind": "door"
+    },
+    {
+     "a": "corridor",
+     "b": "unit-4",
+     "relation": "required",
+     "kind": "door"
+    },
+    {
+     "a": "corridor",
+     "b": "unit-5",
+     "relation": "required",
+     "kind": "door"
+    },
+    {
+     "a": "elevators",
+     "b": "roof-terrace",
+     "relation": "required"
+    },
+    {
+     "a": "stair-a",
+     "b": "roof-terrace",
+     "relation": "required"
+    },
+    {
+     "a": "roof-terrace",
+     "b": "roof-mechanical",
+     "relation": "avoid",
+     "kind": "acoustic"
+    }
+   ]
+  }
+ }
 ];
 const RELATIONS = {
   required: { name: "Obligatoire", mark: "●", rest: 12, k: 0.06 },
@@ -237,7 +3039,7 @@ const DIRS = { north: "Nord", east: "Est", south: "Sud", west: "Ouest" };
 
 const EXAMPLE = {
   "format": "aggioassistant.programme/1",
-  "project": { "name": "Maison exemple", "buildingType": "maison unifamiliale", "northAngle": 0, "streetSide": "south", "views": ["north"], "grossFactor": 1.15 },
+  "project": { "name": "Maison exemple", "type": "single-family", "northAngle": 0, "streetSide": "south", "views": ["north"], "grossFactor": 1.15 },
   "zones": [
     { "id": "day", "name": "Jour", "color": "#F2A541", "privacy": "semi-private" },
     { "id": "night", "name": "Nuit", "color": "#4C6EF5", "privacy": "private" },
@@ -291,7 +3093,9 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 const num = (v, d = 0) => { const n = parseFloat(String(v).replace(",", ".")); return isFinite(n) ? n : d; };
 const fmt = (n) => (Math.round(n * 10) / 10).toLocaleString("fr-CA");
 
-function zones() { return doc.zones && doc.zones.length ? doc.zones : DEFAULT_ZONES; }
+function projectType() { return PROJECT_TYPES[doc.project.type] || PROJECT_TYPES[DEFAULT_TYPE]; }
+function typeZones(type) { return tr(clone((PROJECT_TYPES[type] || PROJECT_TYPES[DEFAULT_TYPE]).zones)); }
+function zones() { return doc.zones && doc.zones.length ? doc.zones : typeZones(doc.project.type); }
 function zoneOf(r) { return zones().find((z) => z.id === r.zone); }
 function colorOf(r) { const z = zoneOf(r); return z && z.color ? z.color : "#adb5bd"; }
 function roomById(id) { return doc.rooms.find((r) => r.id === id); }
@@ -318,7 +3122,13 @@ function onLevel(r, lv) { return levelsOf(r).includes(lv); }
 function showAll() { return curLevel === "*" || doc.levels.length <= 1; }
 function isVisible(r) { return showAll() || onLevel(r, curLevel); }
 function visibleRooms() { return showAll() ? doc.rooms : doc.rooms.filter((r) => onLevel(r, curLevel)); }
-function areaOf(r) { return r.area * (r.count || 1) * (r.vertical ? Math.max(1, levelsOf(r).length) : 1); }
+// A level can stand for several identical floors (count), the typical floors of a tower.
+function floorsOf(id) { const l = levelById(id); return l && l.count > 1 ? l.count : 1; }
+function floorsServed(r) { return levelsOf(r).reduce((n, id) => n + floorsOf(id), 0); }
+// Area of a room in the whole building: its count, times the floors it stands on.
+function areaOf(r) { return r.area * (r.count || 1) * (r.vertical ? Math.max(1, floorsServed(r)) : floorsOf(levelsOf(r)[0])); }
+function unitsOf(r) { return r.unit ? (r.count || 1) * floorsOf(levelsOf(r)[0]) : 0; }
+function levelLabel(l) { return l.name + (l.count > 1 ? " ×" + l.count : ""); }
 function setLevel(id) {
   curLevel = id;
   try { localStorage.setItem(STORE + ".level", id); } catch (e) { /* rien */ }
@@ -328,7 +3138,7 @@ function addLevel() {
   const n = doc.levels.length, last = doc.levels[n - 1];
   let id = n ? "etage-" + n : "rdc", k = n + 1;
   while (levelById(id)) id = "etage-" + k++;
-  doc.levels.push({ id, name: n ? `Étage ${n}` : "Rez-de-chaussée", elevation: last ? (last.elevation || 0) + 3 : 0 });
+  doc.levels.push({ id, name: n ? `Étage ${n}` : "Rez-de-chaussée", elevation: last ? (last.elevation || 0) + 3 * (last.count || 1) : 0 });
   curLevel = id; sel = null; changed(); fitView();
 }
 function removeLevel(id) {
@@ -340,7 +3150,7 @@ function removeLevel(id) {
 }
 function renderLevelBar() {
   const b = $("levelBar"), L = doc.levels;
-  b.innerHTML = L.map((l) => `<button data-lv="${esc(l.id)}" class="${!showAll() && curLevel === l.id ? "on" : ""}" title="${esc(l.name)}">${esc(l.name)}</button>`).join("") +
+  b.innerHTML = L.map((l) => `<button data-lv="${esc(l.id)}" class="${!showAll() && curLevel === l.id ? "on" : ""}" title="${esc(levelLabel(l))}">${esc(levelLabel(l))}</button>`).join("") +
     (L.length > 1 ? `<button data-lv="*" class="${curLevel === "*" ? "on" : ""}" title="Tous les étages">Tous</button>` : "") +
     `<button data-lv="+" title="Ajouter un étage">+ Étage</button>`;
   b.querySelectorAll("[data-lv]").forEach((x) => (x.onclick = () => (x.dataset.lv === "+" ? addLevel() : setLevel(x.dataset.lv))));
@@ -396,9 +3206,13 @@ function problems() {
     if (!r.vertical && r.level && !levelById(r.level)) out.push({ bad: true, text: `${r.name} : étage « ${r.level} » inconnu.` });
     if (r.vertical && doc.levels.length > 1 && levelsOf(r).length < 2) out.push({ text: `${r.name} ne dessert qu'un étage.` });
   }
+  if (doc.levels.length > 1) for (const l of doc.links) {
+    const A = roomById(l.a), B = roomById(l.b);
+    if (A && B && !A.vertical && !B.vertical && levelsOf(A)[0] !== levelsOf(B)[0]) out.push({ text: `${A.name} et ${B.name} sont à des étages différents : liez-les par un escalier ou un ascenseur.` });
+  }
   if (doc.levels.length > 1 && !doc.rooms.some((r) => r.vertical)) out.push({ text: "Plusieurs étages, mais aucun escalier ni ascenseur." });
   if (doc.rooms.length && !doc.rooms.some((r) => r.isEntrance)) out.push({ text: "Aucune pièce n'est marquée comme entrée." });
-  return out;
+  return out.concat(siteProblems());
 }
 function save() {
   try { localStorage.setItem(STORE, JSON.stringify(doc)); } catch (e) { /* stockage refuse : rien */ }
@@ -410,7 +3224,10 @@ function load(d, fit = true) {
   sel = null; linkFrom = null; win = null;
   if (curLevel !== "*" && !levelById(curLevel)) curLevel = firstLevel() || "*";
   if (doc.rooms.some((r) => !r.layout)) {
-    const groups = doc.levels.length > 1 ? doc.levels.map((l) => doc.rooms.filter((r) => onLevel(r, l.id))) : [doc.rooms];
+    // The floor of the entrance first: the stairs and elevators take their place there, then stay put on the others.
+    const entry = doc.rooms.find((r) => r.isEntrance && !r.vertical), first = entry ? levelsOf(entry)[0] : null;
+    const order = [...doc.levels].sort((a, b) => (b.id === first) - (a.id === first));
+    const groups = doc.levels.length > 1 ? order.map((l) => doc.rooms.filter((r) => onLevel(r, l.id))) : [doc.rooms];
     for (const g of groups) if (g.some((r) => !r.layout)) arrange(g.some((r) => r.layout), g);
   }
   render();
@@ -585,7 +3402,7 @@ function drawRoom(g, r) {
     ic.innerHTML = VERT_ICON[r.vertical] || VERT_ICON.stair;
     const size = Math.max(10, Math.min(13, R / 3.2));
     const t = el("text", { "text-anchor": "middle", "font-size": size, "font-weight": 600, fill: "#111", y: size * 0.6 }, grp); t.textContent = r.name;
-    const n = levelsOf(r).length;
+    const n = floorsServed(r);
     const u = el("text", { "text-anchor": "middle", "font-size": size - 2, fill: "#222", y: size * 1.8 }, grp);
     u.textContent = fmt(r.area) + " m²" + (n > 1 ? ` × ${n}` : "");
     return;
@@ -678,9 +3495,10 @@ $("matrix").addEventListener("click", (e) => {
 // ---------- superficies ----------
 function totals() {
   let net = 0, ext = 0;
-  for (const r of doc.rooms) { const a = areaOf(r); if (r.exterior) ext += a; else net += a; }
+  let units = 0;
+  for (const r of doc.rooms) { const a = areaOf(r); if (r.exterior) ext += a; else net += a; units += unitsOf(r); }
   const f = doc.project.grossFactor || 1;
-  return { net, ext, gross: net * f, f };
+  return { net, ext, gross: net * f, f, units };
 }
 function renderAreas() {
   const t = totals();
@@ -691,17 +3509,18 @@ function renderAreas() {
     if (!g.rooms.length) continue;
     const sum = g.rooms.reduce((s, r) => s + areaOf(r), 0);
     h += `<tr class="zone"><td><span class="chip" style="background:${esc(g.z.color)}">${esc(g.z.name)}</span></td><td></td><td></td><td class="n">${fmt(sum)}</td></tr>`;
-    for (const r of g.rooms) h += `<tr><td>${esc(r.name)}${r.exterior ? " <span class='hint'>(extérieur)</span>" : ""}${r.vertical ? ` <span class='hint'>(${levelsOf(r).length} étages)</span>` : ""}</td><td class="n">${r.vertical ? levelsOf(r).length : r.count || 1}</td><td class="n">${fmt(r.area)}</td><td class="n">${fmt(areaOf(r))}</td></tr>`;
+    for (const r of g.rooms) h += `<tr><td>${esc(r.name)}${r.exterior ? " <span class='hint'>(hors brut)</span>" : ""}${r.vertical ? ` <span class='hint'>(${floorsServed(r)} étages)</span>` : floorsOf(levelsOf(r)[0]) > 1 ? ` <span class='hint'>(× ${floorsOf(levelsOf(r)[0])} étages)</span>` : ""}</td><td class="n">${r.vertical ? floorsServed(r) : (r.count || 1) * floorsOf(levelsOf(r)[0])}</td><td class="n">${fmt(r.area)}</td><td class="n">${fmt(areaOf(r))}</td></tr>`;
   }
   h += `<tr class="total"><td>Superficie nette habitable</td><td></td><td></td><td class="n">${fmt(t.net)}</td></tr>`;
   h += `<tr><td>Coefficient brut / net</td><td></td><td></td><td class="n">× ${fmt(t.f)}</td></tr>`;
   h += `<tr class="total"><td>Superficie brute estimée</td><td></td><td></td><td class="n">${fmt(t.gross)}</td></tr>`;
-  if (t.ext) h += `<tr><td>Espaces extérieurs et garage (hors brut)</td><td></td><td></td><td class="n">${fmt(t.ext)}</td></tr>`;
+  if (t.ext) h += `<tr><td>Hors brut (extérieur, garage, stationnement)</td><td></td><td></td><td class="n">${fmt(t.ext)}</td></tr>`;
+  if (t.units) h += `<tr class="total"><td>Logements</td><td class="n">${t.units}</td><td></td><td class="n">${fmt(t.gross / t.units)} m² bruts / logement</td></tr>`;
   if (doc.levels.length > 1) {
     h += `<tr class="zone"><td>Par étage</td><td></td><td></td><td class="n">m² nets</td></tr>`;
     for (const l of doc.levels) {
       const sum = doc.rooms.filter((r) => !r.exterior && onLevel(r, l.id)).reduce((s, r) => s + r.area * (r.count || 1), 0);
-      h += `<tr><td>${esc(l.name)}</td><td></td><td></td><td class="n">${fmt(sum)}</td></tr>`;
+      h += `<tr><td>${esc(l.name)}</td><td class="n">${l.count > 1 ? "× " + l.count : ""}</td><td class="n">${l.count > 1 ? fmt(sum) : ""}</td><td class="n">${fmt(sum * (l.count || 1))}</td></tr>`;
     }
   }
   $("areas").innerHTML = h;
@@ -716,7 +3535,7 @@ function renderSheets() {
       r.areaMin || r.areaMax ? `de ${fmt(r.areaMin || r.area)} à ${fmt(r.areaMax || r.area)} m²` : null,
       r.minWidth ? `largeur min. ${fmt(r.minWidth)} m` : null,
       r.orientation && r.orientation.length ? "orientée " + r.orientation.map((d) => DIRS[d]).join(", ") : null,
-      r.isEntrance ? "entrée" : null, r.exterior ? "extérieur" : null].filter(Boolean).join(" · ");
+      r.unit ? "logement" : null, r.isEntrance ? "entrée" : null, r.exterior ? "hors brut" : null].filter(Boolean).join(" · ");
     const reqs = (r.requirements || []).map((q) => `<li><b>${esc(PRIOS[q.priority || "wanted"])}</b> · ${esc(CATS[q.category] || "Autre")} : ${esc(q.text)}</li>`).join("");
     const links = doc.links.filter((l) => l.a === r.id || l.b === r.id).map((l) => {
       const o = roomById(l.a === r.id ? l.b : l.a);
@@ -801,31 +3620,177 @@ function renderProblems() {
   const pr = problems();
   box.innerHTML = pr.length ? `<ul class="problems">${pr.map((x) => `<li class="${x.bad ? "bad" : ""}">${esc(x.text)}</li>`).join("")}</ul>` : "<p class='hint'>Aucun problème.</p>";
 }
+// ---------- types of project and templates ----------
+function typePicker(type) {
+  return `<div class="relpick typepick">${Object.entries(PROJECT_TYPES).map(([k, t]) => `<button data-ptype="${k}" class="${k === type ? "on" : ""}">${esc(tr(t.name))}</button>`).join("")}</div>`;
+}
+function bindTypePicker(s, pick) { s.querySelectorAll("[data-ptype]").forEach((b) => (b.onclick = () => pick(b.dataset.ptype))); }
+// What a template holds, told on its card: floors, dwellings, net area.
+function templateStats(p) {
+  const L = new Map(p.levels.map((l) => [l.id, l.count || 1]));
+  const floors = [...L.values()].reduce((a, b) => a + b, 0);
+  let net = 0, units = 0;
+  for (const r of p.rooms) {
+    const n = r.vertical ? (r.levels || [...L.keys()]).reduce((a, id) => a + (L.get(id) || 0), 0) : L.get(r.level) || 1;
+    if (!r.exterior) net += r.area * (r.count || 1) * n;
+    if (r.unit) units += (r.count || 1) * n;
+  }
+  return [floors > 1 ? floors + " étages" : "1 étage", units ? units + " logements" : null, fmt(net) + " m² nets"].filter(Boolean).join(" · ");
+}
+function templateCards(type) {
+  const list = TEMPLATES.filter((t) => t.type === type);
+  return `<div class="tpls">${list.map((t) => `<button class="tpl" data-tpl="${esc(t.id)}"><b>${esc(tr(t.name))}</b><span>${esc(tr(t.description))}</span><span class="hint">${esc(templateStats(t.programme))}</span></button>`).join("") || "<p class='hint'>Aucun modèle pour ce type.</p>"}</div>`;
+}
+function bindTemplateCards(s, after) { s.querySelectorAll("[data-tpl]").forEach((b) => (b.onclick = () => { useTemplate(b.dataset.tpl); if (after) after(); })); }
+// Starts the project from a template; Annuler gives the former programme back.
+function useTemplate(id) {
+  const t = TEMPLATES.find((x) => x.id === id); if (!t) return;
+  undo = doc.rooms.length ? clone(doc) : null;
+  const p = tr(clone(t.programme));
+  const entry = p.rooms.find((r) => r.isEntrance && r.level);
+  curLevel = entry ? entry.level : "*";
+  win = null; if ($("newDlg").open) $("newDlg").close();
+  load(p);
+  showView("diagram");
+  toast(`Modèle « ${tr(t.name)} »`);
+  if (!undo) $("toastUndo").hidden = true;
+}
+function setProjectType(type) {
+  doc.project.type = type;
+  if (!doc.rooms.length) doc.zones = typeZones(type);
+  changed();
+}
+function newProject(type) {
+  undo = doc.rooms.length ? clone(doc) : null;
+  curLevel = "*";
+  load({ format: FORMAT, project: { name: "Nouveau programme", type, streetSide: "south", grossFactor: 1.15 }, zones: typeZones(type),
+    levels: [{ id: "rdc", name: "Rez-de-chaussée", elevation: 0 }], rooms: [], links: [] });
+  if (undo) toast("Nouveau programme");
+}
+// The rooms + Piece offers for the type of the project.
+function renderAddMenu() {
+  const m = $("addMenu"), list = tr(projectType().rooms);
+  m.innerHTML = list.map((x, i) => `<button data-sug="${i}" role="menuitem"><span class="dot" style="background:${esc(zones().find((z) => z.id === x.zone)?.color || "#adb5bd")}"></span>${esc(x.name)}<span class="hint">${x.vertical ? (x.vertical === "stair" ? "▤" : "▣") : fmt(x.area) + " m²"}</span></button>`).join("") +
+    `<button data-sug="" role="menuitem"><span class="dot"></span>Autre pièce…</button>`;
+  m.querySelectorAll("[data-sug]").forEach((b) => (b.onclick = () => { closeMenus(); b.dataset.sug === "" ? addRoom() : addSuggested(list[+b.dataset.sug]); }));
+}
+function addSuggested(x) {
+  const svg = $("svg"), cx = (svg.clientWidth / 2 - view.x) / view.k, cy = (svg.clientHeight / 2 - view.y) / view.k;
+  const r = { id: uniqueId(x.name), name: x.name, area: x.area, layout: { x: cx + (Math.random() - 0.5) * 40, y: cy + (Math.random() - 0.5) * 40 } };
+  if (x.zone && zones().some((z) => z.id === x.zone)) r.zone = x.zone;
+  for (const k of ["vertical", "unit", "isEntrance", "exterior"]) if (x[k]) r[k] = x[k];
+  if (!r.vertical && doc.levels.length) r.level = curLevel !== "*" && levelById(curLevel) ? curLevel : firstLevel();
+  doc.rooms.push(r); win = { type: "room", id: r.id }; sel = { type: "room", id: r.id }; changed();
+}
+// ---------- site ----------
+// The lot and its zoning rules: what the final plan must fit in. Lengths in metres, ratios as numbers
+// (coverage 0.4 = 40 %), so a plug-in reads them as they are.
+const SITE_FIELDS = [
+  ["address", "Adresse", "text"], ["city", "Municipalité", "text"], ["lot", "Lot (cadastre)", "text"], ["zoning", "Zone (règlement)", "text"],
+  ["frontage", "Largeur du terrain, frontage (m)", "number"], ["depth", "Profondeur (m)", "number"], ["area", "Superficie du terrain (m²)", "number"],
+  ["setback.front", "Marge avant (m)", "number"], ["setback.rear", "Marge arrière (m)", "number"],
+  ["setback.left", "Marge latérale gauche (m)", "number"], ["setback.right", "Marge latérale droite (m)", "number"],
+  ["maxHeight", "Hauteur max. (m)", "number"], ["maxStoreys", "Étages max.", "number"],
+  ["maxCoverage", "Taux d'implantation max. (0 à 1)", "number"], ["maxFloorAreaRatio", "Coefficient d'occupation du sol max. (COS)", "number"],
+  ["minGreen", "Espace vert min. (0 à 1)", "number"], ["parkingPerUnit", "Stationnements par logement", "number"],
+  ["corner", "Terrain d'angle", "checkbox"], ["services", "Services (aqueduc, égout)", "text"]
+];
+function siteValue(k) { const site = doc.site || {}; return k.startsWith("setback.") ? (site.setbacks || {})[k.slice(8)] : site[k]; }
+function sitePanel() {
+  const field = ([k, label, type]) => type === "checkbox"
+    ? `<label style="color:var(--ink)"><input type="checkbox" data-site="${k}" style="width:auto"${siteValue(k) ? " checked" : ""}> ${label}</label>`
+    : `<label>${label}</label><input data-site="${k}" type="${type}"${type === "number" ? ' step="any" min="0"' : ""} value="${esc(siteValue(k) ?? "")}">`;
+  const F = Object.fromEntries(SITE_FIELDS.map((f) => [f[0], field(f)]));
+  const row = (...k) => `<div class="row">${k.map((x) => `<div>${F[x]}</div>`).join("")}</div>`;
+  return F.address + row("city", "lot") + F.zoning + row("frontage", "depth") + F.area +
+    row("setback.front", "setback.rear") + row("setback.left", "setback.right") + row("maxHeight", "maxStoreys") +
+    F.maxCoverage + F.maxFloorAreaRatio + row("minGreen", "parkingPerUnit") + F.services + F.corner +
+    `<div id="siteCalc">${siteCalcHtml()}</div>` +
+    `<label>Notes du site</label><textarea data-site="notes" rows="2">${esc(siteValue("notes") ?? "")}</textarea>`;
+}
+// Derived from the site: lot area, buildable envelope inside the setbacks, largest footprint and floor area.
+function siteCalc() {
+  const site = doc.site || {}, b = site.setbacks || {};
+  const area = site.area || (site.frontage && site.depth ? site.frontage * site.depth : 0);
+  const w = site.frontage ? site.frontage - (b.left || 0) - (b.right || 0) : 0;
+  const d = site.depth ? site.depth - (b.front || 0) - (b.rear || 0) : 0;
+  const envelope = w > 0 && d > 0 ? w * d : 0;
+  const footprint = Math.min(envelope || Infinity, site.maxCoverage && area ? site.maxCoverage * area : Infinity);
+  return { area, w, d, envelope, footprint: isFinite(footprint) ? footprint : 0, maxFloor: site.maxFloorAreaRatio && area ? site.maxFloorAreaRatio * area : 0 };
+}
+function siteCalcHtml() {
+  const c = siteCalc(), out = [];
+  if (c.area) out.push(`Terrain : ${fmt(c.area)} m²`);
+  if (c.envelope) out.push(`Aire constructible : ${fmt(c.w)} × ${fmt(c.d)} m = ${fmt(c.envelope)} m²`);
+  if (c.footprint) out.push(`Implantation max. : ${fmt(c.footprint)} m²`);
+  if (c.maxFloor) out.push(`Superficie de plancher max. : ${fmt(c.maxFloor)} m²`);
+  return out.length ? `<p class="hint">${out.join("<br>")}</p>` : "";
+}
+// Largest gross area of one floor (repeated floors count once): what has to fit in the footprint.
+function largestFloor() {
+  const f = doc.project.grossFactor || 1;
+  const L = doc.levels.length ? doc.levels : [{ id: null }];
+  return Math.max(0, ...L.map((l) => doc.rooms.filter((r) => !r.exterior && (l.id === null || onLevel(r, l.id))).reduce((a, r) => a + r.area * (r.count || 1), 0) * f));
+}
+function siteProblems() {
+  const out = [], site = doc.site; if (!site) return out;
+  const c = siteCalc(), t = totals(), floors = doc.levels.filter((l) => (l.elevation || 0) >= 0).reduce((n, l) => n + (l.count || 1), 0);
+  const b = site.setbacks || {};
+  if (site.frontage && (b.left || 0) + (b.right || 0) >= site.frontage) out.push({ bad: true, text: "Les marges latérales prennent toute la largeur du terrain." });
+  if (site.depth && (b.front || 0) + (b.rear || 0) >= site.depth) out.push({ bad: true, text: "Les marges avant et arrière prennent toute la profondeur du terrain." });
+  if (c.footprint && largestFloor() > c.footprint) out.push({ text: `L'étage le plus grand (${fmt(largestFloor())} m² bruts) dépasse l'implantation max. (${fmt(c.footprint)} m²).` });
+  if (c.maxFloor && t.gross > c.maxFloor) out.push({ text: `La superficie brute (${fmt(t.gross)} m²) dépasse le COS (${fmt(c.maxFloor)} m²).` });
+  if (site.maxStoreys && floors > site.maxStoreys) out.push({ text: `${floors} étages hors sol, pour ${site.maxStoreys} permis.` });
+  if (site.parkingPerUnit && t.units) {
+    const spaces = doc.rooms.filter((r) => r.zone === "parking" || /stationnement|parking/i.test(r.name)).reduce((a, r) => a + areaOf(r), 0) / 25;
+    if (spaces && spaces < site.parkingPerUnit * t.units) out.push({ text: `Environ ${Math.floor(spaces)} cases (25 m² chacune) pour ${Math.ceil(site.parkingPerUnit * t.units)} exigées.` });
+  }
+  return out;
+}
 function projectPanel(s) {
   const p = doc.project;
-  s.innerHTML = `<h2>Projet</h2>
+  s.innerHTML = `<section><h2>Projet</h2>
     <label>Nom</label><input data-p="name" value="${esc(p.name)}">
-    <label>Type de bâtiment</label><input data-p="buildingType" value="${esc(p.buildingType)}">
+    <label>Type de projet</label>${typePicker(p.type || DEFAULT_TYPE)}
     <div class="row"><div><label>Côté rue</label><select data-p="streetSide"><option value="">—</option>${opt(DIRS, p.streetSide)}</select></div>
     <div><label>Nord (°)</label><input data-p="northAngle" type="number" step="5" value="${esc(p.northAngle ?? 0)}"></div></div>
     <label>Coefficient brut / net</label><input data-p="grossFactor" type="number" step="0.01" min="1" value="${esc(p.grossFactor ?? 1.15)}">
-    <h2>Étages</h2>
+    <h2 class="sub">Partir d'un modèle</h2>
+    ${templateCards(p.type || DEFAULT_TYPE)}</section>
+    <section><h2>Site</h2>
+    ${sitePanel()}</section>
+    <section><h2>Étages</h2>
     ${doc.levels.map((l, i) => { const used = doc.rooms.some((r) => !r.vertical && r.level === l.id);
       return `<div class="row" style="margin-bottom:4px"><input data-lvl="${i}" data-f="name" value="${esc(l.name)}">
-      <input data-lvl="${i}" data-f="elevation" type="number" step="0.1" value="${esc(l.elevation ?? 0)}" title="Élévation (m)" style="flex:0 0 80px">
+      <input data-lvl="${i}" data-f="elevation" type="number" step="0.1" value="${esc(l.elevation ?? 0)}" title="Élévation (m)" style="flex:0 0 72px">
+      <input data-lvl="${i}" data-f="count" type="number" min="1" step="1" value="${esc(l.count || 1)}" title="Nombre d'étages identiques" style="flex:0 0 52px">
       <button data-lvldel="${esc(l.id)}" title="${used ? "Des pièces sont à cet étage" : "Retirer l'étage"}" style="flex:0 0 34px"${used ? " disabled" : ""}>×</button></div>`; }).join("")}
-    <button id="addLevel">+ Étage</button>
-    <h2>Zones</h2>
+    <button id="addLevel">+ Étage</button></section>
+    <section><h2>Zones</h2>
     ${zones().map((z, i) => `<div class="row" style="margin-bottom:4px"><input type="color" data-z="${i}" data-f="color" value="${esc(z.color || "#adb5bd")}" style="flex:0 0 36px;padding:0;height:28px">
       <input data-z="${i}" data-f="name" value="${esc(z.name)}"><select data-z="${i}" data-f="privacy" style="flex:0 0 100px">${opt({ public: "Public", "semi-private": "Semi-privé", private: "Privé" }, z.privacy)}</select></div>`).join("")}
-    <h2>Vérification</h2>
-    <div id="problemsBox"></div>
-    <h2>Utilisation</h2>
-    <p class="hint">Double-clic (ou double appui) sur le fond : nouvelle pièce. Glisser une pièce : la déplacer. <b>Appui long</b> sur une pièce : tirer un lien jusqu'à une autre, du dernier type utilisé ; toucher le lien ensuite pour changer son type. <b>Double-clic</b> (double appui) ou <b>clic droit</b> sur une pièce : sa fenêtre de détails, avec Supprimer. Glisser le fond : déplacer la vue ; molette ou deux doigts : zoom. Suppr : effacer.</p>`;
+</section>
+    <section><h2>Vérification</h2>
+    <div id="problemsBox"></div></section>
+    <section><h2>Utilisation</h2>
+    <p class="hint">Double-clic (ou double appui) sur le fond : nouvelle pièce. Glisser une pièce : la déplacer. <b>Appui long</b> sur une pièce : tirer un lien jusqu'à une autre, du dernier type utilisé ; toucher le lien ensuite pour changer son type. <b>Double-clic</b> (double appui) ou <b>clic droit</b> sur une pièce : sa fenêtre de détails, avec Supprimer. Glisser le fond : déplacer la vue ; molette ou deux doigts : zoom. Suppr : effacer.</p></section>`;
   renderProblems();
   s.querySelector("#addLevel").onclick = () => addLevel();
+  bindTypePicker(s, (t) => setProjectType(t));
+  s.querySelectorAll("[data-site]").forEach((i) => i.addEventListener("change", () => {
+    const site = doc.site = doc.site || {}, k = i.dataset.site;
+    const v = i.type === "checkbox" ? i.checked || undefined : i.type === "number" ? (i.value === "" ? undefined : num(i.value)) : i.value || undefined;
+    if (k.startsWith("setback.")) { site.setbacks = site.setbacks || {}; site.setbacks[k.slice(8)] = v; if (!Object.values(site.setbacks).some((x) => x !== undefined)) delete site.setbacks; }
+    else site[k] = v;
+    s.querySelector("#siteCalc").innerHTML = siteCalcHtml();
+    changed(false);
+  }));
+  bindTemplateCards(s);
   s.querySelectorAll("[data-lvl]").forEach((i) => i.addEventListener("change", () => {
-    const l = doc.levels[+i.dataset.lvl]; l[i.dataset.f] = i.type === "number" ? num(i.value) : i.value; changed();
+    const l = doc.levels[+i.dataset.lvl], f = i.dataset.f;
+    l[f] = i.type === "number" ? num(i.value) : i.value;
+    if (f === "count") { l.count = Math.max(1, Math.round(l.count || 1)); if (l.count === 1) delete l.count; }
+    changed();
   }));
   s.querySelectorAll("[data-lvldel]").forEach((b) => (b.onclick = () => removeLevel(b.dataset.lvldel)));
   s.querySelectorAll("[data-p]").forEach((i) => i.addEventListener("change", () => {
@@ -834,7 +3799,7 @@ function projectPanel(s) {
     changed(false);
   }));
   s.querySelectorAll("[data-z]").forEach((i) => i.addEventListener("change", () => {
-    if (!doc.zones || !doc.zones.length) doc.zones = clone(DEFAULT_ZONES);
+    if (!doc.zones || !doc.zones.length) doc.zones = typeZones(p.type);
     doc.zones[+i.dataset.z][i.dataset.f] = i.value; changed(false);
   }));
 }
@@ -853,7 +3818,8 @@ function roomPanel(s, r) {
     ${r.vertical ? "" : `<label>Étage</label><select data-k="level"><option value="">—</option>${lv.map((l) => `<option value="${esc(l.id)}"${l.id === r.level ? " selected" : ""}>${esc(l.name)}</option>`).join("")}</select>`}
     ${r.vertical ? "" : `<label>Orientation voulue</label><div class="row">${Object.entries(DIRS).map(([k, n]) => `<label style="margin:0;color:var(--ink)"><input type="checkbox" data-o="${k}" style="width:auto"${(r.orientation || []).includes(k) ? " checked" : ""}> ${n}</label>`).join("")}</div>
     <div class="row" style="margin-top:6px"><label style="margin:0;color:var(--ink)"><input type="checkbox" data-b="isEntrance" style="width:auto"${r.isEntrance ? " checked" : ""}> Entrée</label>
-    <label style="margin:0;color:var(--ink)"><input type="checkbox" data-b="exterior" style="width:auto"${r.exterior ? " checked" : ""}> Extérieur</label></div>`}
+    <label style="margin:0;color:var(--ink)" title="Extérieur, garage ou stationnement : hors superficie brute"><input type="checkbox" data-b="exterior" style="width:auto"${r.exterior ? " checked" : ""}> Hors brut</label>
+    ${projectType().units || r.unit ? `<label style="margin:0;color:var(--ink)" title="Compté dans le nombre de logements"><input type="checkbox" data-b="unit" style="width:auto"${r.unit ? " checked" : ""}> Logement</label>` : ""}</div>`}
     <label>Exigences et options</label>
     <div id="reqs">${(r.requirements || []).map((q, i) => `<div class="req"><input data-q="${i}" data-f="text" value="${esc(q.text)}">
       <select data-q="${i}" data-f="priority">${opt(PRIOS, q.priority || "wanted")}</select><button data-qdel="${i}" title="Retirer">×</button>
@@ -936,11 +3902,6 @@ function addRoom(x, y) {
   doc.rooms.push(r); win = { type: "room", id: r.id }; sel = { type: "room", id: r.id }; changed();
   setTimeout(() => { const i = $("winBody").querySelector('[data-k="name"]'); if (i) { i.focus(); i.select(); } });
 }
-function addVertical() {
-  const svg = $("svg"), x = (svg.clientWidth / 2 - view.x) / view.k, y = (svg.clientHeight / 2 - view.y) / view.k;
-  const r = { id: uniqueId("escalier"), name: VERTICALS.stair, area: 8, vertical: "stair", layout: { x, y } };
-  doc.rooms.push(r); win = { type: "room", id: r.id }; sel = { type: "room", id: r.id }; changed();
-}
 function connect(a, b) {
   if (a === b) return;
   const rel = $("relation").value, k = linkBetween(a, b);
@@ -960,7 +3921,7 @@ function deleteSelection() {
   toast(what);
 }
 function toast(text) {
-  $("toastText").textContent = text; $("toast").classList.add("open");
+  $("toastText").textContent = text; $("toastUndo").hidden = !undo; $("toast").classList.add("open");
   clearTimeout(toastTimer); toastTimer = setTimeout(() => $("toast").classList.remove("open"), 6000);
 }
 function undoLast() {
@@ -1148,14 +4109,14 @@ function download(name, text) {
 document.addEventListener("keydown", (e) => {
   if (e.target.closest("input, textarea, select") || $("jsonDlg").open) return;
   if (e.key === "Delete" || e.key === "Backspace") { deleteSelection(); e.preventDefault(); }
-  else if (e.key === "Escape") { closeFileMenu(); closeWin(); sel = null; setLinkMode(false); render(); }
+  else if (e.key === "Escape") { closeMenus(); closeWin(); sel = null; setLinkMode(false); render(); }
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { undoLast(); e.preventDefault(); }
   else if (e.key.toLowerCase() === "l") setLinkMode(!linkMode);
   else if (e.key.toLowerCase() === "n") addRoom();
 });
 
 // ---------- barre d'outils ----------
-$("bNew").onclick = () => load({ format: FORMAT, project: { name: "Nouveau programme", streetSide: "south", grossFactor: 1.15 }, zones: clone(DEFAULT_ZONES), levels: [{ id: "rdc", name: "Rez-de-chaussée", elevation: 0 }], rooms: [], links: [] });
+$("bNew").onclick = () => { newType = doc.project.type || DEFAULT_TYPE; renderNew(); $("newDlg").showModal(); };
 $("bExample").onclick = () => load(clone(EXAMPLE));
 $("bImport").onclick = () => $("file").click();
 $("file").onchange = async (e) => {
@@ -1177,20 +4138,34 @@ $("jApply").onclick = () => {
   try { load(JSON.parse($("jsonText").value), false); $("jsonDlg").close(); }
   catch (err) { $("jsonErr").textContent = err.message; }
 };
-$("bAdd").onclick = () => addRoom();
-$("bVert").onclick = () => addVertical();
 $("bLink").onclick = () => setLinkMode(!linkMode);
 $("bArrange").onclick = () => { arrange(false, visibleRooms()); renderDiagram(); fitView(); save(); };
 $("bFit").onclick = () => fitView();
 $("toastUndo").onclick = () => undoLast();
-// Menu Fichier
-function closeFileMenu() { $("fileMenu").classList.remove("open"); }
-$("bFile").onclick = () => {
-  const m = $("fileMenu"), b = $("bFile").getBoundingClientRect();
-  if (m.classList.toggle("open")) { m.style.top = b.bottom + 4 + "px"; m.style.left = Math.max(8, Math.min(b.right - m.offsetWidth, window.innerWidth - m.offsetWidth - 8)) + "px"; }
-};
-$("fileMenu").addEventListener("click", (e) => { if (e.target.closest("button")) closeFileMenu(); });
-document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#fileMenu, #bFile")) closeFileMenu(); }, true);
+// Menus Fichier and + Piece, under their button.
+function closeMenus() { document.querySelectorAll(".menu").forEach((m) => m.classList.remove("open")); }
+function openMenu(m, button) {
+  const open = !m.classList.contains("open"); closeMenus(); if (!open) return;
+  m.classList.add("open");
+  const b = button.getBoundingClientRect();
+  m.style.top = b.bottom + 4 + "px";
+  m.style.left = Math.max(8, Math.min(b.left, window.innerWidth - m.offsetWidth - 8)) + "px";
+}
+$("bFile").onclick = () => openMenu($("fileMenu"), $("bFile"));
+$("bAdd").onclick = () => { renderAddMenu(); openMenu($("addMenu"), $("bAdd")); };
+$("fileMenu").addEventListener("click", (e) => { if (e.target.closest("button")) closeMenus(); });
+document.addEventListener("pointerdown", (e) => { if (!e.target.closest(".menu, #bFile, #bAdd")) closeMenus(); }, true);
+// Nouveau: the type of project, then a template or an empty programme.
+let newType = DEFAULT_TYPE;
+function renderNew() {
+  const b = $("newBody");
+  b.innerHTML = `<label>Type de projet</label>${typePicker(newType)}<label>Partir d'un modèle</label>${templateCards(newType)}
+    <button id="newEmpty" style="margin-top:8px">Programme vide</button>`;
+  bindTypePicker(b, (t) => { newType = t; renderNew(); });
+  bindTemplateCards(b, () => $("newDlg").close());
+  $("newEmpty").onclick = () => { $("newDlg").close(); newProject(newType); };
+}
+$("newClose").onclick = () => $("newDlg").close();
 $("bPrint").onclick = () => window.print();
 document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => showView(b.dataset.view)));
 window.addEventListener("resize", () => applyView());

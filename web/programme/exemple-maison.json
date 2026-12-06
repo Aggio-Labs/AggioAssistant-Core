@@ -1,6 +1,6 @@
 {
   "format": "aggioassistant.programme/1",
-  "project": { "name": "Maison exemple", "buildingType": "maison unifamiliale", "northAngle": 0, "streetSide": "south", "views": ["north"], "grossFactor": 1.15 },
+  "project": { "name": "Maison exemple", "type": "single-family", "northAngle": 0, "streetSide": "south", "views": ["north"], "grossFactor": 1.15 },
   "zones": [
     { "id": "day", "name": "Jour", "color": "#F2A541", "privacy": "semi-private" },
     { "id": "night", "name": "Nuit", "color": "#4C6EF5", "privacy": "private" },

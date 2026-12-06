@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://aggio-labs.github.io/schemas/aggioassistant/programme-1.json",
-  "title": "AggioAssistant - Programme (diagramme de bulles)",
-  "description": "Brouillon 0.1. Un seul format pour l'editeur de bulles, les outils MCP, le plan schematique et les fiches-locaux. Unites SI (m2, m).",
+  "title": "AggioAssistant - Programme (bubble diagram)",
+  "description": "Draft 0.2. One format for the bubble editor, the MCP tools, the schematic plan and the room data sheets. SI units (m2, m).",
   "type": "object",
   "required": ["format", "rooms", "links"],
   "properties": {
@@ -11,17 +11,72 @@
       "type": "object",
       "properties": {
         "name": { "type": "string" },
-        "buildingType": { "type": "string", "examples": ["maison unifamiliale", "duplex", "bureau", "ecole"] },
-        "northAngle": { "type": "number", "description": "Angle du nord en degres, 0 = haut de l'ecran, sens horaire." },
+        "type": {
+          "type": "string",
+          "description": "Type of project: it chooses the default zones, the rooms offered and the templates. Known now: single-family, multiplex, apartment-tower; more to come (industrial, commercial, institutional).",
+          "examples": ["single-family", "multiplex", "apartment-tower"]
+        },
+        "buildingType": { "type": "string", "description": "Free description of the building, beside type." },
+        "northAngle": { "type": "number", "description": "Angle of north in degrees, 0 = top of the screen, clockwise." },
         "streetSide": { "enum": ["north", "east", "south", "west"] },
         "views": { "type": "array", "items": { "enum": ["north", "east", "south", "west"] } },
-        "grossFactor": { "type": "number", "minimum": 1, "description": "Coefficient brut/net (murs, circulations). Ex. 1.15." },
+        "grossFactor": { "type": "number", "minimum": 1, "description": "Gross to net ratio (walls, circulation). E.g. 1.15." },
+        "notes": { "type": "string" }
+      }
+    },
+    "site": {
+      "type": "object",
+      "description": "The lot and its zoning rules, what the final plan must fit in. Lengths in m, ratios as numbers (0.4 = 40 %).",
+      "properties": {
+        "address": { "type": "string" },
+        "city": { "type": "string" },
+        "lot": { "type": "string", "description": "Cadastral lot number." },
+        "zoning": { "type": "string", "description": "Zone of the zoning by-law, e.g. H-123." },
+        "frontage": { "type": "number", "exclusiveMinimum": 0, "description": "Width of the lot along the street, m." },
+        "depth": { "type": "number", "exclusiveMinimum": 0, "description": "Depth of the lot, m." },
+        "area": { "type": "number", "exclusiveMinimum": 0, "description": "Area of the lot, m2; frontage x depth if absent." },
+        "setbacks": {
+          "type": "object",
+          "description": "Minimum setbacks, m: front (street), rear, left and right as seen from the street.",
+          "properties": {
+            "front": { "type": "number", "minimum": 0 },
+            "rear": { "type": "number", "minimum": 0 },
+            "left": { "type": "number", "minimum": 0 },
+            "right": { "type": "number", "minimum": 0 }
+          }
+        },
+        "maxHeight": { "type": "number", "description": "Maximum height of the building, m." },
+        "maxStoreys": { "type": "integer", "minimum": 1, "description": "Maximum storeys above ground." },
+        "maxCoverage": { "type": "number", "minimum": 0, "maximum": 1, "description": "Maximum lot coverage (building footprint / lot area)." },
+        "maxFloorAreaRatio": { "type": "number", "minimum": 0, "description": "Maximum floor area ratio (gross floor area / lot area)." },
+        "minGreen": { "type": "number", "minimum": 0, "maximum": 1, "description": "Minimum share of the lot left green." },
+        "parkingPerUnit": { "type": "number", "minimum": 0, "description": "Parking spaces required per dwelling." },
+        "corner": { "type": "boolean", "description": "Corner lot." },
+        "services": { "type": "string", "description": "Municipal services (water, sewer)." },
+        "boundary": {
+          "type": "array",
+          "description": "Outline of the lot, its corners in order, m, x toward the east and y toward the north. Read later from a survey plan.",
+          "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }
+        },
+        "documents": {
+          "type": "array",
+          "description": "Documents the site comes from, read later by the assistant to fill it in.",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+              "kind": { "enum": ["survey", "certificate-of-location", "zoning-extract", "other"] },
+              "name": { "type": "string" },
+              "path": { "type": "string", "description": "Path of the file, relative to the project folder." }
+            }
+          }
+        },
         "notes": { "type": "string" }
       }
     },
     "zones": {
       "type": "array",
-      "description": "Zones de couleur. Si absent, les zones par defaut : day, night, service, public, private.",
+      "description": "Colour zones. When absent, the zones of the type of project.",
       "items": {
         "type": "object",
         "required": ["id", "name"],
@@ -35,14 +90,15 @@
     },
     "levels": {
       "type": "array",
-      "description": "Etages, pour le diagramme d'empilement.",
+      "description": "Floors, for the stacking diagram.",
       "items": {
         "type": "object",
         "required": ["id", "name"],
         "properties": {
           "id": { "type": "string" },
           "name": { "type": "string" },
-          "elevation": { "type": "number" }
+          "elevation": { "type": "number", "description": "Elevation of the floor, m." },
+          "count": { "type": "integer", "minimum": 1, "default": 1, "description": "Identical floors this level stands for (typical floors of a tower): its rooms count once per floor." }
         }
       }
     },
@@ -54,21 +110,22 @@
         "properties": {
           "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
           "name": { "type": "string" },
-          "area": { "type": "number", "exclusiveMinimum": 0, "description": "Superficie nette visee, m2." },
+          "area": { "type": "number", "exclusiveMinimum": 0, "description": "Target net area, m2." },
           "areaMin": { "type": "number" },
           "areaMax": { "type": "number" },
           "count": { "type": "integer", "minimum": 1, "default": 1 },
-          "zone": { "type": "string", "description": "id d'une zone." },
-          "level": { "type": "string", "description": "id d'un etage (ignore pour une circulation verticale)." },
-          "vertical": { "enum": ["stair", "elevator"], "description": "Circulation verticale (escalier, ascenseur) : une bulle presente sur chaque etage qu'elle dessert, a la meme place, liable aux pieces de tous ces etages. Sa superficie compte a chaque etage." },
-          "levels": { "type": "array", "items": { "type": "string" }, "description": "ids des etages desservis par une circulation verticale ; tous si absent. Ignore sans vertical." },
+          "zone": { "type": "string", "description": "id of a zone." },
+          "level": { "type": "string", "description": "id of a floor (ignored for a vertical circulation)." },
+          "vertical": { "enum": ["stair", "elevator"], "description": "Vertical circulation (stair, elevator): one bubble on each floor it serves, at the same place, linked to rooms of any of these floors. Its area counts on each floor." },
+          "levels": { "type": "array", "items": { "type": "string" }, "description": "ids of the floors a vertical circulation serves; all when absent. Ignored without vertical." },
+          "unit": { "type": "boolean", "description": "A dwelling: counted in the number of dwellings (multiplex, tower)." },
           "isEntrance": { "type": "boolean" },
-          "exterior": { "type": "boolean", "description": "Terrasse, balcon: hors superficie habitable." },
+          "exterior": { "type": "boolean", "description": "Outside the gross area: terrace, balcony, yard, garage, parking." },
           "orientation": { "type": "array", "items": { "enum": ["north", "east", "south", "west"] } },
-          "minWidth": { "type": "number", "description": "Largeur minimale, m." },
+          "minWidth": { "type": "number", "description": "Minimum width, m." },
           "requirements": {
             "type": "array",
-            "description": "Options et exigences (fiche-local).",
+            "description": "Options and requirements (room data sheet).",
             "items": {
               "type": "object",
               "required": ["text"],
@@ -82,7 +139,7 @@
           "notes": { "type": "string" },
           "layout": {
             "type": "object",
-            "description": "Position de la bulle dans l'editeur, ignoree par le reste.",
+            "description": "Place of the bubble in the editor, ignored by the rest.",
             "properties": { "x": { "type": "number" }, "y": { "type": "number" } }
           }
         }
@@ -94,11 +151,11 @@
         "type": "object",
         "required": ["a", "b", "relation"],
         "properties": {
-          "a": { "type": "string", "description": "id d'une piece." },
-          "b": { "type": "string", "description": "id d'une piece." },
+          "a": { "type": "string", "description": "id of a room." },
+          "b": { "type": "string", "description": "id of a room." },
           "relation": {
             "enum": ["required", "wanted", "indirect", "avoid"],
-            "description": "required = lien direct obligatoire (trait epais), wanted = souhaitable (trait simple), indirect = indirect ou visuel (pointille), avoid = separation voulue (zigzag)."
+            "description": "required = direct link required (double line), wanted = wanted (single line), indirect = indirect or visual (dashed), avoid = separation wanted (zigzag)."
           },
           "kind": { "enum": ["door", "opening", "visual", "acoustic", "any"], "default": "any" },
           "note": { "type": "string" }
