@@ -867,12 +867,24 @@ function download(name, text) {
   let drag = null, hold = null, lastTap = null, lastRoomTap = null;
   const toWorld = (e) => { const b = svg.getBoundingClientRect(); return { x: (e.clientX - b.left - view.x) / view.k, y: (e.clientY - b.top - view.y) / view.k }; };
   const local = (e) => { const b = svg.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; };
-  const roomAt = (e) => { const t = document.elementFromPoint(e.clientX, e.clientY); const g = t && t.closest && t.closest("#rooms .room"); return g ? g.dataset.id : null; };
+  // La piece sous le pointeur, trouvee par sa position (pas par le DOM, que les cadres et les
+  // navigateurs mobiles rendent peu fiable) : la plus proche dont le cercle, elargi d'une marge
+  // d'environ 24 px a l'ecran, contient le point. Un lien s'accroche ainsi sans viser au pixel.
+  const roomAt = (e, except) => {
+    const w = toWorld(e), margin = (e.pointerType === "mouse" ? 12 : 24) / view.k;
+    let best = null, bestD = Infinity;
+    for (const r of doc.rooms) {
+      if (r.id === except) continue;
+      const d = Math.hypot(w.x - r.layout.x, w.y - r.layout.y) - radius(r);
+      if (d <= margin && d < bestD) { best = r.id; bestD = d; }
+    }
+    return best;
+  };
   const stopHold = () => { if (hold) { clearTimeout(hold); hold = null; } };
   // Le trait d'un lien en cours suit la souris ou le doigt depuis la piece de depart.
   function drawWire(e, from) {
     const A = roomById(from); if (!A) return null;
-    const w = toWorld(e), over = roomAt(e), B = over && over !== from ? roomById(over) : null;
+    const w = toWorld(e), over = roomAt(e, from), B = over ? roomById(over) : null;
     const rel = $("relation").value, color = rel === "avoid" ? "#c92a2a" : "var(--sel)";
     const end = B ? edgePoints(A, B) : null;
     wire.innerHTML = "";
@@ -964,7 +976,8 @@ function download(name, text) {
     if (drag.type === "wire") {
       wire.innerHTML = "";
       const d = drag; drag = null;
-      if (e.type === "pointerup" && d.to) { linkFrom = null; connect(d.from, d.to); }
+      const to = e.type === "pointerup" ? roomAt(e, d.from) || d.to : null;
+      if (to) { linkFrom = null; connect(d.from, to); }
       else if (d.hold) renderDiagram();
       else if (!d.moved || linkOnce) setLinkMode(false);
       return;
