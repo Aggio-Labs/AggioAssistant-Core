@@ -5823,6 +5823,24 @@ function planFacade(parts, cells) {
   }
   return best;
 }
+// Rooms that always touch an exterior wall (a window): the bedrooms, the living rooms and the
+// dwellings. Constraint of the plan: a cut that leaves one without is scored down, avoided when another
+// cut can, and listed.
+const FACADE_ROOMS = /chambre|bedroom|s[ée]jour|salon|living|salle familiale|family|salle [àa] manger|dining|dortoir/i;
+function needsFacade(r) { return !!r && !r.vertical && !r.circulation && !r.exterior && !isModelItem(r) && (!!r.unit || FACADE_ROOMS.test(r.name)); }
+// The rooms of a floor without an exterior wall of 1.8 m: one entry per dwelling or room (room#k).
+function planNoFacade(cells) {
+  const by = new Map();
+  for (const c of cells) if (c.room && !c.shaft && !c.court && !c.outdoor && needsFacade(c.room)) { const k = (c.key.match(/^.*?#\d+/) || [c.key])[0]; (by.get(k) || by.set(k, []).get(k)).push(c); }
+  // Its exterior walls added up (a curved room of the fluid plan has many short ones).
+  const blocks = cells.filter((c) => !c.court && !c.outdoor);
+  const free = (parts) => parts.reduce((a, c) => { const sgn = polyArea(c.poly) > 0 ? 1 : -1; let t = 0;
+    for (let i = 0; i < c.poly.length; i++) { const p = c.poly[i], q = c.poly[(i + 1) % c.poly.length], L = Math.hypot(q[0] - p[0], q[1] - p[1]); if (L < 0.05) continue;
+      const pt = [(p[0] + q[0]) / 2 + ((q[1] - p[1]) / L) * sgn * 0.3, (p[1] + q[1]) / 2 - ((q[0] - p[0]) / L) * sgn * 0.3];
+      if (!blocks.some((o) => pointInPoly(pt, o.poly))) t += L; }
+    return a + t; }, 0);
+  return [...by.values()].filter((parts) => free(parts) < 1.8).map((parts) => parts[0]);
+}
 function planScore(cells) {
   const byRoom = new Map();
   for (const r of cells) if (r.room && !r.shaft) (byRoom.get(r.room.id) || byRoom.set(r.room.id, []).get(r.room.id)).push(r);
@@ -5856,6 +5874,7 @@ function planScore(cells) {
     const keys = new Set(parts.map((c) => c.key.replace(/(-[nxb]\d*)+$/, "")));
     for (const k of keys) if (planFacade(parts.filter((c) => c.key.startsWith(k)), cells) < 1.8) score -= 25;
   }
+  score -= 40 * planNoFacade(cells).length;
   // Rooms narrower than the minimum of their kind.
   for (const r of cells) { if (!r.room || r.shaft || r.room.circulation || r.room.vertical) continue; const m = roomMinWidth(r.room); if (m && polyMinWidth(r.poly) < m - 0.05) score -= 40; }
   for (const r of cells) {
@@ -6103,7 +6122,7 @@ function planUnreached(cells) {
   const largest = new Map();
   for (const cl of cells) if (cl.room && !cl.ext && !cl.shaft && !cl.room.vertical && !cl.room.circulation) { const a = Math.abs(polyArea(cl.poly)), o = largest.get(cl.room.id); if (!o || a > o.a) largest.set(cl.room.id, { cl, a }); }
   const narrow = [...largest.values()].filter(({ cl }) => { const m = roomMinWidth(cl.room); return m && polyMinWidth(cl.poly) < m - 0.05; }).length;
-  return lost + 2 * narrow;
+  return lost + 2 * narrow + planNoFacade(cells).length;
 }
 function planAttempt() {
   const floors = planLevels().map((lv) => { const all = planRoomsOn(lv), rooms = all.filter((r) => !r.circulation), F = { lv, rooms, circ: all.filter((r) => r.circulation) }; F.gross = planGross(rooms, F); return F; }).filter((F) => F.rooms.length);
@@ -6194,6 +6213,7 @@ function planAttempt() {
       if (!w) where.set(cl.room.id, c);
       else if (Math.hypot(c[0] - w[0], c[1] - w[1]) > tol) P.issues.push(`${cl.room.name} décalé : ${P.lv.name}`);
     }
+    for (const c of planNoFacade(P.cells)) P.issues.push(`${c.room.name} : aucun mur extérieur (${P.lv.name})`);
     // Rooms under the minimum width or area of their kind: grown and made again by planAll.
     P.viol = [];
     // A room in several parts (a hub room around a core) is measured by its largest.
@@ -6272,6 +6292,12 @@ function planDetailCells(P) {
       || (P.doors || []).find((d) => d.a === c.key || d.b === c.key);
     const segDist = (p, q, x) => { const L2 = (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2 || 1, t = Math.max(0, Math.min(1, ((x[0] - p[0]) * (q[0] - p[0]) + (x[1] - p[1]) * (q[1] - p[1])) / L2)); return Math.hypot(p[0] + t * (q[0] - p[0]) - x[0], p[1] + t * (q[1] - p[1]) - x[1]); };
     if (door) e = [0, 1, 2, 3].reduce((bi, i) => (segDist(c.poly[i], c.poly[(i + 1) % 4], [door.x, door.y]) < segDist(c.poly[bi], c.poly[(bi + 1) % 4], [door.x, door.y]) ? i : bi), 0);
+    // The bedrooms and the living room on an exterior wall: the band opposite the door wall when it is
+    // one, else the longest exterior wall of the dwelling (the door band then against the wall facing it).
+    const edgeOut = (i) => { const p = c.poly[i], q = c.poly[(i + 1) % 4], L = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, sgn = polyArea(c.poly) > 0 ? 1 : -1, nx = ((q[1] - p[1]) / L) * sgn, ny = (-(q[0] - p[0]) / L) * sgn;
+      const blocks = P.cells.filter((o) => o !== c && !o.court && !o.outdoor);
+      return [0.25, 0.5, 0.75].every((f) => { const pt = [p[0] + (q[0] - p[0]) * f + nx * 0.3, p[1] + (q[1] - p[1]) * f + ny * 0.3]; return !blocks.some((o) => pointInPoly(pt, o.poly)); }) ? L : 0; };
+    if (!edgeOut((e + 2) % 4)) { const f = [0, 1, 2, 3].filter((i) => edgeOut(i) > 0).sort((a, b) => edgeOut(b) - edgeOut(a))[0]; if (f !== undefined) e = (f + 2) % 4; }
     const A = c.poly[e], B = c.poly[(e + 1) % 4], C = c.poly[(e + 2) % 4], D = c.poly[(e + 3) % 4];
     const ud = door ? Math.max(0, Math.min(1, ((door.x - A[0]) * (B[0] - A[0]) + (door.y - A[1]) * (B[1] - A[1])) / (((B[0] - A[0]) ** 2 + (B[1] - A[1]) ** 2) || 1))) : 0;
     const at = (u, v) => [(1 - v) * ((1 - u) * A[0] + u * B[0]) + v * ((1 - u) * D[0] + u * C[0]), (1 - v) * ((1 - u) * A[1] + u * B[1]) + v * ((1 - u) * D[1] + u * C[1])];
@@ -6313,7 +6339,7 @@ function planDetailCells(P) {
     const vw = vb * (1 - pw);
     doorBand(order(wet), 0, vw);
     if (pw) { const poly = [at(0, vw), at(1, vw), at(1, vw + pw), at(0, vw + pw)]; out.push({ room: c.room, key: c.key + "-d" + out.length, name: pas.name, area: Math.abs(polyArea(poly)), detail: true, passage: true, poly }); }
-    band(order(dry), vw + pw, 1);
+    row(order(dry), vw + pw, 1);   // one row: each of them on the exterior wall
   }
   return out;
 }
