@@ -99,6 +99,9 @@ table { border-collapse: collapse; }
 #planBox svg { display: block; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,.12); }
 #matrix td, #matrix th { border: 1px solid var(--line); width: 30px; height: 30px; text-align: center; padding: 0; }
 #matrix th.r { text-align: right; padding: 0 8px; white-space: nowrap; width: auto; font-weight: normal; }
+table.mins { border-collapse: collapse; width: 100%; font-size: 12px; }
+table.mins td, table.mins th { padding: 2px 4px; text-align: left; }
+table.mins input { width: 64px; }
 #matrix th.c { height: 140px; vertical-align: bottom; font-weight: normal; }
 #matrix th.c div { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; padding: 4px 0; }
 #matrix td.cell { cursor: pointer; font-size: 15px; }
@@ -3260,6 +3263,8 @@ function problems() {
     if (!r.circulation && !(r.area > 0)) out.push({ bad: true, text: `${r.name} : superficie manquante.` });
     if (r.zone && !zoneOf(r)) out.push({ bad: true, text: `${r.name} : zone « ${r.zone} » inconnue.` });
     if (!r.zone && !r.vertical && !r.circulation) out.push({ text: `${r.name} : aucune zone.` });
+    const n = roomNorm(r);
+    if (n && n.minArea && !r.circulation && r.area > 0 && r.area < n.minArea) out.push({ text: `${r.name} : ${fmt(r.area)} m², sous le minimum de ${fmt(n.minArea)} m² (${n.src}).` });
   }
   doc.links.forEach((l) => {
     const A = roomById(l.a), B = roomById(l.b);
@@ -3876,6 +3881,39 @@ const CIRCULATION_OFFERS = {
 };
 // Gross / net by type: open plans in a house, more corridors in a tower (commercial will be higher).
 const GROSS_FACTORS = { "single-family": 1.1, multiplex: 1.15, "apartment-tower": 1.2 };
+// Minimum functional dimensions by kind of room: the narrowest side (m) and the area (m2) a room of
+// that kind should have, from established references, matched to a room by its name (English or
+// French). Sources: NBC = National Building Code of Canada (Part 9, as adopted in Quebec); OBC =
+// Ontario Building Code 9.5 (it keeps the room areas the NBC dropped in 2010); SHQ = Societe
+// d'habitation du Quebec, Cadre normatif de reconstruction, section 7 (2025); Practice = common
+// furnishing and clearances (Neufert), where no code sets a value. A project changes them in Projet
+// (project.minimums), a room by its own minWidth / areaMin.
+const ROOM_MINIMUMS = [
+  { id: "common-corridor", name: { en: "Common corridor", fr: "Corridor commun" }, match: /corridor commun|common corridor|corridor$|^corridor/i, minWidth: 1.5, src: "SHQ 2025 (NBC 9.9.3.3 : 1,1 m)" },
+  { id: "hallway", name: { en: "Hallway in a dwelling", fr: "Passage, couloir" }, match: /passage|couloir|hallway|palier|landing/i, minWidth: 0.92, src: "SHQ 2025 (NBC 9.5.4.1 : 0,86 m)" },
+  { id: "entry", name: { en: "Entry, vestibule", fr: "Entrée, vestibule" }, match: /entr[ée]e|entry|vestibule|hall d'entr|lobby|hall r[ée]sid/i, minWidth: 1.5, src: "SHQ 2025 (aire de manœuvre 1 500 mm)" },
+  { id: "living", name: { en: "Living room", fr: "Séjour, salon" }, match: /s[ée]jour|salon|living|salle familiale|family room/i, minWidth: 3.0, minArea: 13.5, src: "SHQ 2025 (largeur), OBC 9.5.4.1 (aire)" },
+  { id: "dining", name: { en: "Dining room", fr: "Salle à manger" }, match: /salle [àa] manger|dining/i, minWidth: 2.4, minArea: 7.0, src: "Pratique (table et chaises), OBC 9.5.5.1 (aire)" },
+  { id: "kitchen", name: { en: "Kitchen", fr: "Cuisine" }, match: /cuisine|kitchen/i, minWidth: 1.8, minArea: 4.2, src: "Pratique (comptoir et dégagement), OBC 9.5.6.1 (aire)" },
+  { id: "main-bedroom", name: { en: "Main bedroom", fr: "Chambre principale" }, match: /chambre principale|main bedroom|master/i, minWidth: 3.0, minArea: 9.8, src: "SHQ 2025 (largeur), OBC 9.5.7.2 (aire)" },
+  { id: "bedroom", name: { en: "Bedroom", fr: "Chambre" }, match: /chambre|bedroom/i, minWidth: 2.7, minArea: 7.0, src: "SHQ 2025 (largeur), OBC 9.5.7.1 (aire)" },
+  { id: "bathroom", name: { en: "Bathroom", fr: "Salle de bain" }, match: /salle de bain|bathroom|ensuite/i, minWidth: 1.5, minArea: 3.0, src: "Pratique (baignoire 1,5 m), Ontario (aire)" },
+  { id: "powder-room", name: { en: "Powder room", fr: "Salle d'eau" }, match: /salle d'eau|powder|toilette|w\.?c/i, minWidth: 0.9, minArea: 2.0, src: "SHQ 2025" },
+  { id: "laundry", name: { en: "Laundry", fr: "Buanderie" }, match: /buanderie|laundry/i, minWidth: 1.5, src: "SHQ 2025 (laveuse et sécheuse côte à côte)" },
+  { id: "office", name: { en: "Office", fr: "Bureau" }, match: /bureau|office|study/i, minWidth: 2.4, src: "Pratique (bureau et chaise)" },
+  { id: "walk-in", name: { en: "Walk-in closet", fr: "Walk-in" }, match: /walk-in|dressing/i, minWidth: 1.2, src: "Pratique (penderie et passage)" },
+  { id: "garage", name: { en: "Garage", fr: "Garage" }, match: /^garage/i, minWidth: 3.0, minArea: 18, src: "Pratique (une voiture, 3 × 6 m)" }
+];
+// The minimum of a room's kind, as the project sets it, or null.
+function roomNorm(r) {
+  if (!r || r.vertical || r.unit) return null;
+  const k = ROOM_MINIMUMS.find((m) => m.match.test(r.name));
+  if (!k) return null;
+  const o = (doc.project.minimums || {})[k.id] || {};
+  return { id: k.id, name: tr(k.name), src: k.src, minWidth: o.minWidth ?? k.minWidth, minArea: o.minArea ?? k.minArea };
+}
+function roomMinWidth(r) { const n = roomNorm(r); return r.minWidth ?? (n ? n.minWidth : 0) ?? 0; }
+function normMinWidth(id) { const k = ROOM_MINIMUMS.find((m) => m.id === id), o = (doc.project.minimums || {})[id] || {}; return o.minWidth ?? k.minWidth; }
 function renderAddMenu() {
   const m = $("addMenu"), list = tr(projectType().rooms).concat((CIRCULATION_OFFERS[doc.project.type] || CIRCULATION_OFFERS["single-family"]).map((n) => ({ name: tr(n), circulation: true })));
   m.innerHTML = list.map((x, i) => `<button data-sug="${i}" role="menuitem"><span class="dot" style="background:${esc(zones().find((z) => z.id === x.zone)?.color || "#adb5bd")}"></span>${esc(x.name)}<span class="hint">${x.vertical ? (x.vertical === "stair" ? "▤" : "▣") : x.circulation ? "plan" : fmt(x.area) + " m²"}</span></button>`).join("") +
@@ -3974,6 +4012,11 @@ function projectPanel(s) {
       <input data-lvl="${i}" data-f="count" type="number" min="1" step="1" value="${esc(l.count || 1)}" title="Nombre d'étages identiques" style="flex:0 0 52px">
       <button data-lvldel="${esc(l.id)}" title="${used ? "Des pièces sont à cet étage" : "Retirer l'étage"}" style="flex:0 0 34px"${used ? " disabled" : ""}>×</button></div>`; }).join("")}
     <button id="addLevel">+ Étage</button></section>
+    <section><h2>Dimensions minimales</h2>
+    <p class="hint">Par type de pièce, la largeur la plus étroite et la superficie qu'une pièce doit avoir ; le plan s'y tient et signale ce qui n'y est pas.</p>
+    <table class="mins"><tr><th>Type</th><th>Largeur (m)</th><th>m²</th></tr>
+    ${ROOM_MINIMUMS.map((m) => { const o = (p.minimums || {})[m.id] || {}; return `<tr title="${esc(m.src)}"><td>${esc(tr(m.name))}</td><td><input data-min="${m.id}" data-f="minWidth" type="number" step="0.05" min="0" value="${esc(o.minWidth ?? m.minWidth)}"></td><td><input data-min="${m.id}" data-f="minArea" type="number" step="0.5" min="0" value="${esc(o.minArea ?? m.minArea ?? "")}" placeholder="—"></td></tr>`; }).join("")}</table>
+    <p class="hint">Sources : Code national du bâtiment (partie 9), Code du bâtiment de l'Ontario 9.5, SHQ Cadre normatif 2025, pratique courante ; survole une ligne pour la sienne.</p></section>
     <section><h2>Zones</h2>
     ${zones().map((z, i) => `<div class="row" style="margin-bottom:4px"><input type="color" data-z="${i}" data-f="color" value="${esc(z.color || "#adb5bd")}" style="flex:0 0 36px;padding:0;height:28px">
       <input data-z="${i}" data-f="name" value="${esc(z.name)}"><select data-z="${i}" data-f="privacy" style="flex:0 0 100px">${opt({ public: "Public", "semi-private": "Semi-privé", private: "Privé" }, z.privacy)}</select></div>`).join("")}
@@ -4006,6 +4049,14 @@ function projectPanel(s) {
     p[k] = i.type === "number" ? num(i.value) : i.value || undefined;
     changed(false);
   }));
+  s.querySelectorAll("[data-min]").forEach((i) => i.addEventListener("change", () => {
+    const k = ROOM_MINIMUMS.find((m) => m.id === i.dataset.min), f = i.dataset.f, v = i.value === "" ? undefined : num(i.value);
+    const all = p.minimums = p.minimums || {}, o = all[k.id] = all[k.id] || {};
+    if (v === undefined || v === k[f]) delete o[f]; else o[f] = v;
+    if (!Object.keys(o).length) delete all[k.id];
+    if (!Object.keys(all).length) delete p.minimums;
+    changed(false);
+  }));
   s.querySelectorAll("[data-z]").forEach((i) => i.addEventListener("change", () => {
     if (!doc.zones || !doc.zones.length) doc.zones = typeZones(p.type);
     doc.zones[+i.dataset.z][i.dataset.f] = i.value; changed(false);
@@ -4018,12 +4069,14 @@ function roomPanel(s, r) {
     <label>Étages desservis</label><div class="row" style="flex-wrap:wrap">${lv.map((l) => `<label style="margin:0;color:var(--ink);flex:0 0 auto;padding-right:10px"><input type="checkbox" data-vl="${esc(l.id)}" style="width:auto"${onLevel(r, l.id) ? " checked" : ""}> ${esc(l.name)}</label>`).join("") || "<span class='hint'>Ajoute des étages d'abord.</span>"}</div>` : "";
   const hosts = r.vertical && r.host ? Object.entries(r.host).map(([k, h]) => `<div class="row" style="align-items:center"><span>${esc(levelById(k)?.name || "")} : ${Array.isArray(h) ? "entre " + h.map((x) => esc(roomById(x)?.name || x)).join(" et ") : "dans " + esc(roomById(h)?.name || h)}</span><button data-unhost="${esc(k)}" title="En faire une bulle à cet étage">Retirer</button></div>`).join("") : "";
   const circ = r.circulation ? `<p class="hint">Superficie calculée sur le plan : environ ${fmt(circEstimate(r))} m² (coefficient brut / net ${fmt(doc.project.grossFactor || 1)}, selon le type de bâtiment).</p>` : "";
+  const nm = roomNorm(r);
+  const normHint = nm ? `<p class="hint">Minimum ${esc(nm.name.toLowerCase())} : largeur ${fmt(nm.minWidth)} m${nm.minArea ? `, ${fmt(nm.minArea)} m²` : ""} (${esc(nm.src)}).</p>` : "";
   s.innerHTML = `${vert}${hosts ? "<label>Intégré</label>" + hosts : r.vertical ? `<p class="hint">Glisse-le dans une pièce ou sur un lien pour l'y intégrer à cet étage.</p>` : ""}<label>Nom</label><input data-k="name" value="${esc(r.name)}">${circ}
     ${r.circulation ? "" : r.vertical ? `<label>Superficie par étage (m²)</label><input data-k="area" type="number" min="0.5" step="0.5" value="${esc(r.area)}">` : `<div class="row"><div><label>Superficie (m²)</label><input data-k="area" type="number" min="0.5" step="0.5" value="${esc(r.area)}"></div>
     <div><label>Nombre</label><input data-k="count" type="number" min="1" step="1" value="${esc(r.count || 1)}"></div></div>`}
     ${r.vertical || r.circulation ? "" : `<div class="row"><div><label>Min (m²)</label><input data-k="areaMin" type="number" step="0.5" value="${esc(r.areaMin ?? "")}"></div>
     <div><label>Max (m²)</label><input data-k="areaMax" type="number" step="0.5" value="${esc(r.areaMax ?? "")}"></div>
-    <div><label>Largeur min. (m)</label><input data-k="minWidth" type="number" step="0.1" value="${esc(r.minWidth ?? "")}"></div></div>`}
+    <div><label>Largeur min. (m)</label><input data-k="minWidth" type="number" step="0.1" value="${esc(r.minWidth ?? "")}" placeholder="${nm ? esc(fmt(nm.minWidth)) : ""}"></div></div>${normHint}`}
     <label>Zone</label><select data-k="zone"><option value="">—</option>${zones().map((z) => `<option value="${esc(z.id)}"${z.id === r.zone ? " selected" : ""}>${esc(z.name)}</option>`).join("")}</select>
     ${r.vertical ? "" : `<label>Étage</label><select data-k="level"><option value="">—</option>${lv.map((l) => `<option value="${esc(l.id)}"${l.id === r.level ? " selected" : ""}>${esc(l.name)}</option>`).join("")}</select>`}
     ${r.vertical || r.circulation ? "" : `<label>Orientation voulue</label><div class="row">${Object.entries(DIRS).map(([k, n]) => `<label style="margin:0;color:var(--ink)"><input type="checkbox" data-o="${k}" style="width:auto"${(r.orientation || []).includes(k) ? " checked" : ""}> ${n}</label>`).join("")}</div>
@@ -4172,6 +4225,23 @@ function polyInside(P, x, y) {
   return inside;
 }
 function polyBox(P) { const xs = P.map((p) => p[0]), ys = P.map((p) => p[1]); return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) }; }
+// The narrowest width of a polygon (of its convex hull, by rotating calipers): for a rectangle, its short side.
+function polyMinWidth(P) {
+  const pts = [...P].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (pts.length < 3) return 0;
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], hi = [];
+  for (const p of pts) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
+  for (const p of [...pts].reverse()) { while (hi.length >= 2 && cross(hi[hi.length - 2], hi[hi.length - 1], p) <= 0) hi.pop(); hi.push(p); }
+  const H = lo.slice(0, -1).concat(hi.slice(0, -1));
+  let best = Infinity;
+  for (let i = 0; i < H.length; i++) {
+    const a = H[i], b = H[(i + 1) % H.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 1e-6) continue;
+    let far = 0; for (const q of H) far = Math.max(far, Math.abs(cross(a, b, q)) / L);
+    best = Math.min(best, far);
+  }
+  return best === Infinity ? 0 : best;
+}
 function rotateAbout(P, [px, py], a) { const c = Math.cos(a), s = Math.sin(a); return P.map(([x, y]) => [px + (x - px) * c - (y - py) * s, py + (x - px) * s + (y - py) * c]); }
 // Keeps the part of a polygon where a*x + b*y <= c (Sutherland-Hodgman).
 function clipHalf(P, a, b, c) {
@@ -4230,7 +4300,7 @@ function planItems(F, rnd, jitter) {
   F.rooms.forEach((r, i) => {
     if (r.vertical) return;
     const n = r.count || 1;
-    for (let k = 0; k < n; k++) items.push({ room: r, key: r.id + "#" + k, name: r.name, area: r.area, zone: r.zone,
+    for (let k = 0; k < n; k++) items.push({ room: r, key: r.id + "#" + k, name: r.name, area: r.area, zone: r.zone, minW: roomMinWidth(r),
       mu: (pts[i].u - u0) / (u1 - u0 || 1) + (rnd() - 0.5) * jitter + k * 0.001,
       mt: r.isEntrance ? -1 : (pts[i].t - t0) / (t1 - t0 || 1) + (rnd() - 0.5) * jitter });
   });
@@ -4249,7 +4319,9 @@ function planSlice(rect, items, rnd, out) {
     a1 += list[k - 1].area;
     const f = a1 / total;
     const [w1, h1, w2, h2] = across ? [rect.w * f, rect.h, rect.w * (1 - f), rect.h] : [rect.w, rect.h * f, rect.w, rect.h * (1 - f)];
-    const cost = (k === 1 ? asp(w1, h1) - 1 : 0) + (k === list.length - 1 ? asp(w2, h2) - 1 : 0) + Math.abs(f - 0.5) * 2 + rnd() * 0.4;
+    // A room alone in its piece narrower than its minimum costs much: the cut is avoided.
+    const narrow = (w, h, it) => Math.max(0, (it.minW || 0) - Math.min(w, h)) * 8;
+    const cost = (k === 1 ? asp(w1, h1) - 1 + narrow(w1, h1, list[0]) : 0) + (k === list.length - 1 ? asp(w2, h2) - 1 + narrow(w2, h2, list[k]) : 0) + Math.abs(f - 0.5) * 2 + rnd() * 0.4;
     if (!best || cost < best.cost) best = { k, f, cost };
   }
   const { k, f } = best;
@@ -4367,25 +4439,40 @@ function planSpine(F, frame, W, D, rnd, jitter) {
   const served = (b) => items0.filter((it) => links.some((l) => l.relation !== "avoid" && ((l.a === b.id && l.b === it.room.id) || (l.b === b.id && l.a === it.room.id)))).length;
   const bubble = (F.circ || []).map((b) => ({ b, n: served(b) })).sort((x, y) => y.n - x.n)[0];
   if (!bubble || bubble.n < 3) return null;
-  const towers = doc.project.type !== "single-family", cw = towers ? 1.8 : 1.1;
+  // As wide as the minimum of a common corridor, or of a hallway in a dwelling.
+  const cw = Math.max(roomMinWidth(bubble.b) || 0, normMinWidth(doc.project.type === "single-family" ? "hallway" : "common-corridor"));
   const coreArea = core ? (core.x1 - core.x0) * (core.y1 - core.y0) : 0;
   const net = items0.reduce((a, it) => a + it.area, 0);
   // The corridor is the circulation: the floor as deep as its rooms, core and corridor need (walls aside).
-  D = Math.max((net + coreArea + W * cw) / W * 1.03, core ? core.y1 + cw + 2.5 : 0);
-  // The corridor behind the core when it stands in the front half, in front of it otherwise.
-  let ys = core ? core.y1 : (D - cw) / 2;
-  if (core && core.y0 > D / 2 && core.y0 - cw >= 2.5) ys = core.y0 - cw;
+  // Each side deep enough for the widest minimum of its rooms; a short passage joins the core to the
+  // corridor when the core is shallower.
+  const deep = Math.max(3.0, ...items0.map((it) => (it.minW || 0) + 0.2));
+  const Darea = (net + coreArea + W * cw) / W * 1.03;
+  // The corridor behind the core (A) or in front of it (B): the one that makes the floor shallower.
+  let ys, backCore = false;
+  if (core) {
+    const ysA = Math.max(core.y1, deep), DA = Math.max(Darea, ysA + cw + deep);
+    const ysB = core.y0 - cw, DB = Math.max(Darea, core.y1 + 0.5, core.y0 + deep);
+    // Of two floors about as deep, the one whose two sides are the most even (each side a row of rooms).
+    const even = (y, d) => Math.abs(y - (d - y - cw));
+    const pickB = ysB >= deep && (DB < DA - 0.5 || (DB < DA + 0.5 && even(ysB, DB) < even(ysA, DA)));
+    if (pickB) { backCore = true; ys = ysB; D = DB; } else { ys = ysA; D = DA; }
+  } else { D = Math.max(Darea, 2 * deep + cw); ys = Math.max(deep, (D - cw) / 2); }
   const ye = ys + cw;
+  const joints = [];
   const items = items0.map((it) => ({ ...it, mu: it.mu * W, mt: it.mt * D }));
-  const circ = W * D - coreArea - W * cw - net;
-  if (circ > 0.5) items.push({ room: null, key: "circulation", name: "Circulation", area: circ, mu: core ? (core.x0 + core.x1) / 2 : W / 2, mt: ys });
+  const circ = W * D - coreArea - W * cw - net - joints.reduce((a, P) => a + Math.abs(polyArea(P)), 0);
+  // What is left over goes to the rooms, up to 15 % more each; beyond, it stays circulation.
+  if (circ > 0.15 * net + 0.5) items.push({ room: null, key: "circulation", name: "Circulation", area: circ - 0.15 * net, mu: core ? (core.x0 + core.x1) / 2 : W / 2, mt: ys });
   const front = [], back = [];
-  if (core && ys === core.y1) {
+  if (core && !backCore) {
     front.push({ x: 0, y: 0, w: core.x0, h: ys }, { x: core.x0, y: 0, w: core.x1 - core.x0, h: core.y0 }, { x: core.x1, y: 0, w: W - core.x1, h: ys });
     back.push({ x: 0, y: ye, w: W, h: D - ye });
+    if (ys - core.y1 > 0.05) joints.push(rectPoly(core.x0, core.y1, core.x1 - core.x0, ys - core.y1));
   } else if (core) {
     front.push({ x: 0, y: 0, w: W, h: ys });
     back.push({ x: 0, y: ye, w: core.x0, h: D - ye }, { x: core.x0, y: core.y1, w: core.x1 - core.x0, h: D - core.y1 }, { x: core.x1, y: ye, w: W - core.x1, h: D - ye });
+    if (core.y0 - ye > 0.05) joints.push(rectPoly(core.x0, ye, core.x1 - core.x0, core.y0 - ye));
   } else { front.push({ x: 0, y: 0, w: W, h: ys }); back.push({ x: 0, y: ye, w: W, h: D - ye }); }
   const rects = [front.filter((r) => r.w * r.h > 0.5), back.filter((r) => r.w * r.h > 0.5)];
   const cap = rects.map((list) => list.reduce((a, r) => a + r.w * r.h, 0));
@@ -4394,7 +4481,8 @@ function planSpine(F, frame, W, D, rnd, jitter) {
   const sides = [[], []];
   let acc = 0;
   for (const it of [...items].sort((x, y) => x.mt - y.mt)) { const a = it.area * scale; (acc + a / 2 <= cap[0] ? sides[0] : sides[1]).push(it); acc += a; }
-  const cells = [{ room: null, key: "spine", name: "Circulation", area: W * cw, poly: rectPoly(0, ys, W, cw) }];
+  const cells = [{ room: null, key: "spine", name: "Circulation", area: W * cw, poly: rectPoly(0, ys, W, cw) },
+    ...joints.map((P, i) => ({ room: null, key: "joint-" + i, name: "Circulation", area: Math.abs(polyArea(P)), poly: P }))];
   rects.forEach((list, k) => {
     const its = [...sides[k]].sort((x, y) => x.mu - y.mu), groups = list.map(() => []);
     const c = list.map((r) => r.w * r.h), tot = c.reduce((a, b) => a + b, 0), sc = tot / (its.reduce((a, it) => a + it.area, 0) || 1);
@@ -4754,6 +4842,8 @@ function planScore(cells) {
     const ok = cells.some((o) => o !== v && !o.shaft && (planIsCirc(o) || PLAN_HALLS.test(o.name) || links.some((l) => (l.a === v.room.id && o.room && l.b === o.room.id) || (l.b === v.room.id && o.room && l.a === o.room.id))) && planShared(v.poly, o.poly));
     if (!ok) score -= 6;
   }
+  // Rooms narrower than the minimum of their kind.
+  for (const r of cells) { if (!r.room || r.shaft) continue; const m = roomMinWidth(r.room); if (m && polyMinWidth(r.poly) < m - 0.05) score -= 3; }
   for (const r of cells) {
     if (!r.room || r.room.vertical || r.room.circulation || PLAN_HALLS.test(r.name)) continue;
     const b = polyBox(r.poly), a = Math.max((b.x1 - b.x0) / (b.y1 - b.y0 || 1), (b.y1 - b.y0) / (b.x1 - b.x0 || 1));
@@ -4824,6 +4914,15 @@ function planAll() {
       const c = polyCentroid(cl.poly), w = where.get(cl.room.id);
       if (!w) where.set(cl.room.id, c);
       else if (Math.hypot(c[0] - w[0], c[1] - w[1]) > tol) P.issues.push(`${cl.room.name} décalé : ${P.lv.name}`);
+    }
+    // Rooms under the minimum width or area of their kind.
+    const seen = new Set();
+    for (const cl of P.cells) {
+      if (!cl.room || cl.shaft || cl.room.vertical || seen.has(cl.room.id)) continue;
+      const m = roomMinWidth(cl.room), n = roomNorm(cl.room), w = polyMinWidth(cl.poly), a = Math.abs(polyArea(cl.poly));
+      if (cl.room.circulation) { const cs = P.cells.filter((x) => x.room === cl.room); if (m && cs.every((x) => polyMinWidth(x.poly) < m - 0.05)) { seen.add(cl.room.id); P.issues.push(`${cl.room.name} : ${fmt(Math.max(...cs.map((x) => polyMinWidth(x.poly))))} m de large, min. ${fmt(m)} m (${P.lv.name})`); } continue; }
+      if (m && w < m - 0.05) { seen.add(cl.room.id); P.issues.push(`${cl.room.name} : ${fmt(w)} m de large, min. ${fmt(m)} m (${P.lv.name})`); }
+      else if (n && n.minArea && a < n.minArea - 0.1) { seen.add(cl.room.id); P.issues.push(`${cl.room.name} : ${fmt(a)} m², min. ${fmt(n.minArea)} m² (${P.lv.name})`); }
     }
     const b = P.cells.map((c) => polyBox(c.poly));
     P.box = { x0: Math.min(...b.map((x) => x.x0)), y0: Math.min(...b.map((x) => x.y0)), x1: Math.max(...b.map((x) => x.x1)), y1: Math.max(...b.map((x) => x.y1)) };

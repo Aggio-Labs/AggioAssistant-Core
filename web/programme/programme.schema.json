@@ -20,6 +20,11 @@
         "northAngle": { "type": "number", "description": "Angle of north in degrees, 0 = top of the screen, clockwise." },
         "streetSide": { "enum": ["north", "east", "south", "west"] },
         "views": { "type": "array", "items": { "enum": ["north", "east", "south", "west"] } },
+        "minimums": {
+          "type": "object",
+          "description": "Minimum functional dimensions changed for this project, by kind of room (living, dining, kitchen, main-bedroom, bedroom, bathroom, powder-room, laundry, office, walk-in, garage, entry, hallway, common-corridor): the editor's defaults come from the NBC (Part 9), the Ontario Building Code 9.5, the SHQ Cadre normatif (2025) and common practice.",
+          "additionalProperties": { "type": "object", "properties": { "minWidth": { "type": "number", "description": "Narrowest side, m." }, "minArea": { "type": "number", "description": "Area, m2." } } }
+        },
         "grossFactor": { "type": "number", "minimum": 1, "description": "Gross to net ratio (walls, circulation), set by the type of building: about 1.10 single-family (open plans), 1.15 multiplex, 1.20 apartment tower, more for commercial." },
         "notes": { "type": "string" }
       }
