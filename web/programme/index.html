@@ -4653,7 +4653,23 @@ function planNameCirculation(cells, F) {
   for (const c of free) if (!give.has(c)) give.set(c, bubbles.reduce((a, b) => (near(c, b) > near(c, a) ? b : a), bubbles[0]));
   return cells.map((c) => (give.has(c) ? { ...c, room: give.get(c), name: give.get(c).name } : c));
 }
-function planGross(rooms) { const f = doc.project.grossFactor || 1; return rooms.filter((r) => !r.vertical && !r.circulation).reduce((a, r) => a + planArea(r) * (r.count || 1) * (r.exterior ? 1 : f), 0); }
+// On the plan, circulation is the least that joins its rooms, never the share of the gross / net factor
+// (that factor only estimates the gross area of the programme): each circulation bubble of the floor
+// is as wide as its minimum and about a door and its wall long per room or stair it serves.
+function planCircMin(F) {
+  const links = planLinks(), circ = (F.circ || []).filter((b) => b.circulation);
+  return circ.reduce((a, b) => {
+    const n = F.rooms.filter((r) => links.some((l) => l.relation !== "avoid" && ((l.a === b.id && l.b === r.id) || (l.b === b.id && l.a === r.id)))).reduce((m, r) => m + (r.count || 1), 0);
+    const cw = Math.max(roomMinWidth(b) || 0, normMinWidth(circHouse() ? "hallway" : "common-corridor"));
+    return a + cw * Math.max(2, 1.1 * n);
+  }, 0);
+}
+// The gross / net factor of a floor on the plan: its rooms and that least circulation.
+function planFactor(F) {
+  const net = F.rooms.filter((r) => !r.vertical && !r.circulation && !r.exterior).reduce((a, r) => a + planArea(r) * (r.count || 1), 0);
+  return net ? 1 + planCircMin(F) / net : 1;
+}
+function planGross(rooms, F) { const f = F ? planFactor(F) : 1; return rooms.filter((r) => !r.vertical && !r.circulation).reduce((a, r) => a + planArea(r) * (r.count || 1) * (r.exterior ? 1 : f), 0); }
 // The minimums are a rule, not a note: a room is drawn with at least the minimum area of its kind, and
 // a room still drawn too narrow or too small is grown (planBoost) and the plan made again.
 let planBoost = new Map(), planRound = 0;
@@ -4899,16 +4915,67 @@ function planExitCells(F, exits) {
   return (exits || []).map((e) => { const here = F.rooms.includes(e.r);
     return { room: here ? e.r : null, key: here ? e.r.id + "#0" : "shaft-" + e.r.id, name: here ? e.r.name : "Vide", area: e.r.area, shaft: !here, poly: rectPoly(e.x, e.y, e.w, e.h) }; });
 }
-// A space no room of the band can reach its corridor from (in front of a stair or the core) joins the
-// room it shares the longest wall with, as part of it.
+// A space no room of the band can reach its corridor from (in front of a stair or the core), or that
+// no room was given, joins the rooms beside it, cut where they meet it, as parts of them: never a
+// corridor the rooms do not need. A room grows so by a third at most, the rest going to the largest
+// room beside it (a roof floor's excess is roof, planBar).
 function planJoinBlind(cells, blind) {
+  const grown = new Map();
   for (const b of blind) {
-    let best = null, len = 0;
-    // A part of a room counts as its room (its own part first, at equal length).
-    for (const o of cells) { if (!o.room || o.shaft || o.room.vertical || o.room.circulation) continue; const sh = planShared(rectPoly(b.x, b.y, b.w, b.h), o.poly); const l = sh ? sh.len - (o.ext ? 0.01 : 0) : 0; if (l > len) { len = l; best = o; } }
-    cells.push(best ? { ...best, key: best.key + "-x" + cells.length, ext: true, poly: rectPoly(b.x, b.y, b.w, b.h) } : { room: null, key: "blind-" + cells.length, name: "Circulation", area: b.w * b.h, poly: rectPoly(b.x, b.y, b.w, b.h) });
+    const along = b.w >= b.h, lo = along ? b.x : b.y, hi = along ? b.x + b.w : b.y + b.h;
+    const nb = [];
+    for (const o of cells) {
+      if (!o.room || o.shaft || o.court || o.room.vertical || o.room.circulation) continue;
+      const sh = planShared(rectPoly(b.x, b.y, b.w, b.h), o.poly); if (!sh) continue;
+      const a0 = along ? Math.min(sh.x0, sh.x1) : Math.min(sh.y0, sh.y1), a1 = along ? Math.max(sh.x0, sh.x1) : Math.max(sh.y0, sh.y1);
+      nb.push({ o, a0: Math.max(lo, a0), a1: Math.min(hi, a1), len: sh.len });
+    }
+    // One piece per neighbour along the long side (or the one with the longest wall), gaps shared.
+    let pieces;
+    const side = nb.filter((n) => n.a1 - n.a0 < hi - lo - 0.05 || nb.length === 1).sort((p, q) => p.a0 - q.a0);
+    if (side.length >= 2) {
+      pieces = side.map((n, i) => ({ n, s: i ? (side[i - 1].a1 + n.a0) / 2 : lo, e: i < side.length - 1 ? (n.a1 + side[i + 1].a0) / 2 : hi }));
+    } else { const best = nb.sort((p, q) => q.len - p.len)[0]; pieces = best ? [{ n: best, s: lo, e: hi }] : []; }
+    if (!pieces.length) { cells.push({ room: null, key: "blind-" + cells.length, name: "Circulation", area: b.w * b.h, poly: rectPoly(b.x, b.y, b.w, b.h) }); continue; }
+    for (const { n, s, e } of pieces) {
+      if (e - s < 0.05) continue;
+      const r = along ? { x: s, y: b.y, w: e - s, h: b.h } : { x: b.x, y: s, w: b.w, h: e - s };
+      // A room grows by a third at most; past that the piece goes to the largest room beside it.
+      const a = r.w * r.h, keyOf = (o) => o.key.split("-x")[0], over = (o) => (grown.get(keyOf(o)) || 0) + a > (o.room.area || 1) / 3;
+      const o = over(n.o) ? [...nb].sort((p, q) => (q.o.room.area || 0) - (p.o.room.area || 0))[0].o : n.o;
+      grown.set(keyOf(o), (grown.get(keyOf(o)) || 0) + a);
+      cells.push({ ...o, key: o.key + "-x" + cells.length, ext: true, poly: rectPoly(r.x, r.y, r.w, r.h) });
+    }
   }
   return cells;
+}
+
+// The landing of a stair or core: in the space left beside it, from its face outward, only as long
+// as it must be to reach each room that borders that space (a door's width past where each begins);
+// the rest of the space joins the rooms. No landing larger than what joins them.
+function planLandings(cells, voids, blocks, cw) {
+  blocks.forEach((bk, i) => {
+    const bp = rectPoly(bk.x, bk.y, bk.w, bk.h);
+    if (cells.some((c) => !c.room && !c.court && planShared(c.poly, bp))) return;
+    const vi = voids.findIndex((v) => planShared(rectPoly(v.x, v.y, v.w, v.h), bp));
+    if (vi < 0) return;
+    const v = voids.splice(vi, 1)[0], vp = rectPoly(v.x, v.y, v.w, v.h);
+    // The direction away from the block: +y, -y, +x or -x.
+    const dir = v.y >= bk.y + bk.h - 0.01 ? "+y" : v.y + v.h <= bk.y + 0.01 ? "-y" : v.x >= bk.x + bk.w - 0.01 ? "+x" : "-x";
+    const full = dir[1] === "y" ? v.h : v.w;
+    let need = Math.min(full, cw);
+    for (const o of cells) {
+      if (!o.room || o.shaft || o.court || o.room.vertical) continue;
+      const sh = planShared(vp, o.poly); if (!sh) continue;
+      const a = dir === "+y" ? Math.min(sh.y0, sh.y1) - v.y : dir === "-y" ? v.y + v.h - Math.max(sh.y0, sh.y1) : dir === "+x" ? Math.min(sh.x0, sh.x1) - v.x : v.x + v.w - Math.max(sh.x0, sh.x1);
+      need = Math.max(need, Math.min(full, Math.max(0, a) + 1.0));
+    }
+    if (full - need < 0.6) need = full;
+    const L = dir === "+y" ? { x: v.x, y: v.y, w: v.w, h: need } : dir === "-y" ? { x: v.x, y: v.y + v.h - need, w: v.w, h: need }
+      : dir === "+x" ? { x: v.x, y: v.y, w: need, h: v.h } : { x: v.x + v.w - need, y: v.y, w: need, h: v.h };
+    cells.push({ room: null, key: "landing-" + i, name: "Circulation", area: L.w * L.h, poly: rectPoly(L.x, L.y, L.w, L.h) });
+    voids.push(...rectMinus(v, [L]).filter((r) => r.w * r.h > 0.3));
+  });
 }
 
 // ---------- plan: the bar ----------
@@ -4975,7 +5042,23 @@ function planBarFrame(floors, verticals) {
   }
   return { W, D0, core, exits, yc };
 }
+// The rooms keep their programmed area: when the passages the plan needed are larger than the
+// estimate of the floor's area, the floor is drawn again, deeper by what the rooms lacked.
 function planBar(F, frame, rnd, jitter) {
+  let cells = null, G = F;
+  const seed = Math.floor(rnd() * 2147483646) + 1;
+  for (let n = 0; n < 3; n++) {
+    cells = planBarOnce(G, frame, planRandom(seed), jitter);
+    const got = new Map();
+    for (const c of cells) if (c.room && !c.shaft && !c.court && !c.room.vertical && !c.room.circulation) { const k = c.key.replace(/(-[nxb]\d*)+$/, ""); got.set(k, (got.get(k) || 0) + Math.abs(polyArea(c.poly))); }
+    let lack = 0;
+    for (const it of planItems(G, () => 0.5, 0)) lack += it.area - (got.get(it.key) || 0);
+    if (lack < 0.02 * (G.gross || 1)) break;
+    G = { ...G, gross: G.gross + lack };
+  }
+  return cells;
+}
+function planBarOnce(F, frame, rnd, jitter) {
   const { core, exits } = frame;
   // What stands in the bar on every floor: the core, the exit stairs at its ends.
   const blocks = [...(core ? [{ x: core.x0, y: core.y0, w: core.x1 - core.x0, h: core.cd }] : []), ...(exits || []).map((e) => ({ x: e.x, y: e.y, w: e.w, h: e.h }))];
@@ -4991,11 +5074,22 @@ function planBar(F, frame, rnd, jitter) {
     if (site.depth) { const room = site.depth - (sb.front || 0), need = (area / W) * 1.1; if (need > room) Y0 = -Math.min(sb.front || 0, need - room); }
   }
   let D = Math.max(area / W, ...blocks.map((r) => r.y + r.h - Y0), 3);
+  // A floor much smaller than the bar (a roof floor: its stairs, the core and a mechanical room) is
+  // only the band its stairs and core stand in, as deep as its area needs: the rest is roof, never
+  // a landing or a corridor larger than what joins its rooms.
+  const roofs = [];
+  if (blocks.length && (F.lv.elevation || 0) >= 0 && W * D > area * 1.15) {
+    const by0 = Math.min(...blocks.map((r) => r.y)), by1 = Math.max(...blocks.map((r) => r.y + r.h));
+    const Db = Math.min(D, Math.max(by1 - by0, area / W, 3)), yb = Math.max(Y0, Math.min(by0, Y0 + D - Db));
+    rectMinus({ x: X0, y: Y0, w: W, h: D }, [{ x: X0, y: yb, w: W, h: Db }]).filter((r) => r.w * r.h > 0.3)
+      .forEach((r, i) => roofs.push({ room: null, key: "roof-band-" + i, name: "Toit", area: 0, court: true, poly: rectPoly(r.x, r.y, r.w, r.h) }));
+    Y0 = yb; D = Db;
+  }
   const spine = planSpine(F, frame, W, D, rnd, jitter, X0, Y0);
-  if (spine) return spine;
+  if (spine) return spine.concat(roofs);
   const items = planItems(F, rnd, jitter).map((it) => ({ ...it, mu: X0 + it.mu * W, mt: Y0 + it.mt * D }));
   const circ = W * D - coreArea - items.reduce((a, it) => a + it.area, 0);
-  if (circ > 0.5 && !planNoCirc(F)) items.push({ room: null, key: "circulation", name: "Circulation", area: circ, mu: core ? (core.x0 + core.x1) / 2 : X0 + W / 2, mt: core ? (core.y0 + core.y1) / 2 : Y0 + D / 2 });
+  if (circ > 0.5 && !planNoCirc(F) && !blocks.length) items.push({ room: null, key: "circulation", name: "Circulation", area: circ, mu: core ? (core.x0 + core.x1) / 2 : X0 + W / 2, mt: core ? (core.y0 + core.y1) / 2 : Y0 + D / 2 });
   const free = rectMinus({ x: X0, y: Y0, w: W, h: D }, blocks).filter((r) => r.w * r.h > 0.5);
   // Items go to the free rectangles in order along the street; the rectangles of one column (in front
   // of and behind the core) share theirs by depth.
@@ -5015,14 +5109,12 @@ function planBar(F, frame, rnd, jitter) {
     let c2 = 0, j = 0, lim = free[c.idx[0]].w * free[c.idx[0]].h;
     for (const it of [...colItems[i]].sort((x, y) => x.mt - y.mt)) { const a = it.area * scale; while (j < c.idx.length - 1 && c2 + a / 2 > lim) { j++; lim += free[c.idx[j]].w * free[c.idx[j]].h; } groups[c.idx[j]].push(it); c2 += a; }
   });
-  const cells = [];
-  free.forEach((r, i) => {
-    if (groups[i].length) planSlice(r, groups[i], rnd, cells);
-    else cells.push({ room: null, key: "void-" + i, name: "Circulation", area: r.w * r.h, poly: rectPoly(r.x, r.y, r.w, r.h) });
-  });
+  const cells = [], voids = [];
+  free.forEach((r, i) => { if (groups[i].length) planSlice(r, groups[i], rnd, cells); else voids.push(r); });
+  if (!planNoCirc(F)) planLandings(cells, voids, blocks, normMinWidth(circHouse() ? "hallway" : "common-corridor"));
   if (core) cells.push(...planCoreCells(F, core, core.x0, core.y0));
   cells.push(...planExitCells(F, exits));
-  return cells;
+  return planJoinBlind(cells, voids).concat(roofs);
 }
 
 // A corridor that serves three rooms or more of its floor (a common corridor, the passage of the
@@ -5079,8 +5171,8 @@ function planSpine(F, frame, W, D, rnd, jitter, X0 = 0, Y0 = 0) {
   const cap = rects.map((list) => list.reduce((a, r) => a + r.w * r.h, 0));
   const usable = cap[0] + cap[1] + blind.reduce((a, r) => a + r.w * r.h, 0);
   const circ = usable - net;
-  // What is left over goes to the rooms, up to 15 % more each; beyond, it stays circulation.
-  if (circ > 0.15 * net + 0.5) items.push({ room: null, key: "circulation", name: "Circulation", area: circ - 0.15 * net, mu: core ? (core.x0 + core.x1) / 2 : X0 + W / 2, mt: ys });
+  // What is left over goes to the rooms: the corridor is never wider nor longer than it must be.
+  void circ;
   const scale = (cap[0] + cap[1]) / (items.reduce((a, it) => a + it.area, 0) || 1);
   // Front side first, by depth; then each side along the street, rectangle by rectangle.
   const sides = [[], []];
@@ -5094,7 +5186,7 @@ function planSpine(F, frame, W, D, rnd, jitter, X0 = 0, Y0 = 0) {
     const sc = c.reduce((a, b) => a + b, 0) / (its.reduce((a, it) => a + it.area, 0) || 1);
     let a0 = 0, j = 0, end = c[0] || 0;
     for (const it of its) { const m = a0 + (it.area * sc) / 2; while (j < list.length - 1 && m > end) end += c[++j]; groups[j].push(it); a0 += it.area * sc; }
-    list.forEach((r, i) => { if (groups[i].length) planSlice(r, groups[i], rnd, cells, k ? "start" : "end"); else cells.push({ room: null, key: "void-" + k + "-" + i, name: "Circulation", area: r.w * r.h, poly: rectPoly(r.x, r.y, r.w, r.h) }); });
+    list.forEach((r, i) => { if (groups[i].length) planSlice(r, groups[i], rnd, cells, k ? "start" : "end"); else blind.push(r); });
   });
   if (core) cells.push(...planCoreCells(F, core, core.x0, core.y0));
   cells.push(...planExitCells(F, exits));
@@ -5164,7 +5256,7 @@ function planPivot(items) {
 function planWings(F, frame, rnd, jitter) {
   const c = planShapeC / 100;
   let items = planItems(F, rnd, jitter);
-  const f = doc.project.grossFactor || 1, noCirc = planNoCirc(F), core = frame.core;
+  const f = planFactor(F), noCirc = planNoCirc(F), core = frame.core;
   const n = { l: 2, t: 3, u: 3, court: 4, split: Math.min(3, Math.max(2, new Set(items.map((it) => it.zone)).size)) }[frame.form] || 2;
   const area = (g) => g.reduce((a, it) => a + it.area, 0);
   // Each wing: its rooms, a corridor share (none on a floor without circulation in the diagram, less
@@ -5289,7 +5381,7 @@ function planWings(F, frame, rnd, jitter) {
 // middle of the front wing (court) or of the back wing (U, its door on the court). The rooms run
 // around the ring in the order of their bubbles around the centre of the diagram.
 function planRing(F, frame, rnd, jitter) {
-  const isU = frame.form === "u", c = planShapeC / 100, f = doc.project.grossFactor || 1;
+  const isU = frame.form === "u", c = planShapeC / 100, f = planFactor(F);
   let items = planItems(F, rnd, jitter);
   const core = frame.core;
   // Without a circulation in the diagram, the hub is one of the rooms; around a core, its strips join
@@ -5371,7 +5463,7 @@ function planRing(F, frame, rnd, jitter) {
 // An outline wrapped around the bubbles (a metaball field read along rays from its centre), cut by a
 // power diagram whose weights are fitted so each room gets its area.
 function planFluid(F, frame, rnd, jitter) {
-  const c = planShapeC / 100, f = doc.project.grossFactor || 1;
+  const c = planShapeC / 100, f = planFactor(F);
   const items = planItems(F, rnd, jitter * 0.5);
   F.rooms.filter((r) => r.vertical).forEach((r) => items.push({ room: r, key: r.id + "#0", name: r.name, area: r.area, zone: r.zone, vertical: true, mu: frame.vpos.get(r.id).mu, mt: frame.vpos.get(r.id).mt }));
   const net = items.reduce((a, it) => a + it.area, 0), gross = net * f;
@@ -5670,7 +5762,7 @@ function planWarp(plans, c) {
   for (const Pl of plans) Pl.cells = Pl.cells.map((cl) => ({ ...cl, poly: cl.poly.map(([x, y]) => [cx + (x - cx) * k, cy + (y - cy) * k]) }));
 }
 function planAttempt() {
-  const floors = planLevels().map((lv) => { const all = planRoomsOn(lv), rooms = all.filter((r) => !r.circulation); return { lv, rooms, circ: all.filter((r) => r.circulation), gross: planGross(rooms) }; }).filter((F) => F.rooms.length);
+  const floors = planLevels().map((lv) => { const all = planRoomsOn(lv), rooms = all.filter((r) => !r.circulation), F = { lv, rooms, circ: all.filter((r) => r.circulation) }; F.gross = planGross(rooms, F); return F; }).filter((F) => F.rooms.length);
   if (!floors.length) return null;
   const verticals = doc.rooms.filter((r) => r.vertical && floors.some((F) => F.rooms.includes(r)));
   const form = planFormOf(floors);
