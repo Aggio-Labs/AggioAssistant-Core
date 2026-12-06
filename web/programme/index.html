@@ -5432,7 +5432,7 @@ function planWings(F, frame, rnd, jitter) {
   // what the hub's hall takes), a depth of one or two rooms.
   const wingsOf = (groups, hall, net) => groups.map((g) => {
     const A = area(g) + (noCirc ? (f - 1) * area(g) : Math.max(0, (f - 1) * area(g) - (hall * area(g)) / (net || 1)));
-    const d = Math.max(4.2, Math.min(frame.unitDepth, Math.sqrt(A / 2.4) * planShapeOf().prop));
+    const d = Math.max(4.2, Math.min(frame.unitDepth, Math.sqrt(A / 2.4) * planShapeOf().prop)) * planDeep;
     return { g, A, d, L: A / d };
   });
   // The hub, where the wings meet, is as large as the deepest wing (or the core and its hall). It
@@ -5489,12 +5489,30 @@ function planWings(F, frame, rnd, jitter) {
     if (hall > 0.5 || !pivot) its.push({ room: null, key: "hall", name: "Circulation", area: Math.max(hall, pivot ? 0.5 : s * s), mu: 0, mt: 0 });
     planSlice({ x: hx, y: 0, w: s, h: s }, its, rnd, cells);
   }
+  let front = 0; const below = (F.lv.elevation || 0) < 0;
   order.forEach((wi, k) => {
     const w = wings[wi];
     let slot = slots[Math.min(k, slots.length - 1)];
     if (!w) return;
-    // The wing in its own frame: along +x from the hub face, depth centred on its axis.
-    const L = w.L, d = w.d;
+    // The wing in its own frame: along +x from the hub face, depth centred on its axis. Longer than
+    // the site leaves it from the hub (the buildable envelope, the lot below ground), it is made
+    // deeper and shorter, its area kept: double-loaded rather than past the setbacks.
+    let L = w.L, d = w.d;
+    const site = doc.site || {}, sc = siteCalc(), under = (F.lv.elevation || 0) < 0, EW = under ? site.frontage : sc.w, ED = under ? site.depth : sc.d;
+    if (EW > 0 && ED > 0) {
+      const hubW = core ? Wh : s, hubD = core ? Dh : s, side = slot.face === "left" || slot.face === "right";
+      const sides = slots.filter((x, i) => i < order.length && (x.face === "left" || x.face === "right")).length;
+      // The back wing has what the side wings, reaching toward the street past the hub, leave of the depth.
+      // On every floor alike (planFrontSeen: the farthest any floor reached), so the floors stacked stay within it.
+      const avail = side ? (EW - hubW) / Math.max(1, sides) : ED - hubD + Math.min(front, under ? 0 : planFrontSeen);
+      if (avail > 3 && L > avail) { d = Math.min(Math.max(d, (L * d) / avail), side ? ED : EW); L = (w.L * w.d) / d; }
+      // A wing on a corridor of its own: its rooms on one side of it, so as deep as they need to stay
+      // within that length.
+      if (avail > 3 && !noCirc && servedBy(w.g) >= 2) {
+        const cw = normMinWidth(circHouse() ? "hallway" : "common-corridor");
+        if ((area(w.g) * 1.03) / Math.max(0.5, d - cw) > avail) d = Math.min(cw + (area(w.g) * 1.03) / avail, side ? ED : EW);
+      }
+    }
     const local = [];
     const its = w.g.map((it) => ({ ...it }));
     // Along the wing: rooms near the hub first when they link to the hall or the entrance.
@@ -5540,8 +5558,9 @@ function planWings(F, frame, rnd, jitter) {
     // Sheared along its angle: across, along the face (t); along, in its direction (u), lengthened
     // by 1 / cos so its rooms keep their area.
     const tx = -Math.sin(slot.a0), ty = Math.cos(slot.a0), ux = Math.cos(slot.a), uy = Math.sin(slot.a), kx = 1 / Math.cos(slot.d || 0);
-    for (const cl of local) cells.push({ ...cl, poly: cl.poly.map(([x, y]) => [slot.px + y * tx + x * kx * ux, slot.py + y * ty + x * kx * uy]) });
+    for (const cl of local) { const poly = cl.poly.map(([x, y]) => [slot.px + y * tx + x * kx * ux, slot.py + y * ty + x * kx * uy]); cells.push({ ...cl, poly }); front = Math.min(front, ...poly.map((p) => p[1])); }
   });
+  if (!below) planFrontSeen = Math.min(planFrontSeen, front);
   return cells;
 }
 
@@ -5559,7 +5578,7 @@ function planRing(F, frame, rnd, jitter) {
   if (pivot) items = items.filter((it) => it !== pivot);
   // The bands at least as deep as the widest minimum of the rooms, and the core with its hall.
   const dMin = Math.max(3.2, ...items.map((it) => (it.minW || 0) + 0.2), core ? core.cd + 1.5 : 0);
-  let d = Math.max(frame.unitDepth * 0.8 * planShapeOf().prop, dMin, 4.5);
+  let d = Math.max(frame.unitDepth * 0.8 * planShapeOf().prop, dMin, 4.5) * planDeep;
   let hubW = Math.max(4, core ? core.cw + 1 : 0);
   if (pivot && !core) hubW = Math.max(2.4, pivot.minW || 0, pivot.area / d);
   // Outer W x D, W = 1.2 D: the ring (court: 4 bands, U: 3) holds the rooms; a small building takes
@@ -5838,13 +5857,25 @@ function planFormOf(floors) {
 // is drawn and the reason is told (the programme, not the plan, has to change).
 let planFormTry = null;
 function planAll() { const B = planAllFit(); if (B && !B.blocked) planBalconies(B); return B; }
+// A form of wings (L, T, U, court, exploded) made to fit the site: its wings deeper (double-loaded,
+// a room on each side of their corridor), so shorter, a step at a time, until every floor stands
+// within the buildable envelope (the lot below ground); only then another form.
+let planDeep = 1, planFrontSeen = 0;
 function planAllFit() {
-  const B = planAllForm();
+  planFrontSeen = 0;
+  let B = planAllForm();
   if (!B || planFit(B).ok) return B;
+  if (B.form !== "bar" && B.form !== "fluid") {
+    for (const k of [1, 1.25, 1.5, 1.8, 2.2, 2.7]) {
+      planDeep = k;
+      try { const B2 = planAllForm(); if (B2 && planFit(B2).ok) return B2; } finally { planDeep = 1; }
+    }
+  }
+  const why = (planFit(B).text.match(/\((.*)\)/) || [, ""])[1];
   const asked = B.form, order = ["bar", "l", "t", "u", "court", "split", "fluid"].filter((f) => f !== asked);
   for (const f of order) {
     planFormTry = f;
-    try { const B2 = planAllForm(); if (B2 && planFit(B2).ok) { B2.formNote = `${PLAN_FORMS[asked]} dépasse les marges du terrain : ${PLAN_FORMS[f]} proposée`; return B2; } }
+    try { const B2 = planAllForm(); if (B2 && planFit(B2).ok) { B2.formNote = `${PLAN_FORMS[asked]} ne tient pas dans le terrain et ses marges${why ? " (" + why + ")" : ""} : ${PLAN_FORMS[f]} proposée`; return B2; } }
     finally { planFormTry = null; }
   }
   B.blocked = planFit(B).text;
@@ -6373,10 +6404,11 @@ function renderPlan() {
   $("planBox").innerHTML = planSvgText(B);
   const req = B.shown.reduce((a, P) => a + P.req, 0), ok = B.shown.reduce((a, P) => a + P.reqOk, 0);
   const saved = (doc.plans || []).find((p) => B.shown.some((P) => P.lv.id === p.level));
-  $("planInfo").textContent = [B.formNote || (planForm === "auto" ? `Forme : ${PLAN_FORMS[B.form]}` : null), `Variante ${planVariant + 1}${planTweak ? "." + planTweak : ""}`, B.same ? (planTweak ? "aucun autre échange de pièces : baisser Satisfaction pour réorganiser les pièces" : planSatisfaction < 34 ? "aucune autre forme trouvée" : "aucune autre disposition dans cette forme : baisser Satisfaction pour changer la forme") : null, req ? `liens obligatoires respectés : ${ok} sur ${req}` : null,
+  $("planInfo").textContent = [(planForm === "auto" && !B.formNote ? `Forme : ${PLAN_FORMS[B.form]}` : null), `Variante ${planVariant + 1}${planTweak ? "." + planTweak : ""}`, B.same ? (planTweak ? "aucun autre échange de pièces : baisser Satisfaction pour réorganiser les pièces" : planSatisfaction < 34 ? "aucune autre forme trouvée" : "aucune autre disposition dans cette forme : baisser Satisfaction pour changer la forme") : null, req ? `liens obligatoires respectés : ${ok} sur ${req}` : null,
     saved ? `plan enregistré le ${saved.date} (variante ${saved.variant + 1})` : null,
     B.grown && B.grown.length ? `agrandies aux minimums : ${B.grown.join(", ")}` : null].filter(Boolean).join(" · ");
-  const issues = B.plans.flatMap((P) => P.issues);
+  // The form asked for that does not fit the site leads the list: the plan shown is another form.
+  const issues = [...(B.formNote ? [B.formNote] : []), ...B.plans.flatMap((P) => P.issues)];
   $("planIssues").textContent = issues.length ? "À revoir : " + issues.join(" · ") : B.plans.some((P) => P.cells.some((c) => c.room && c.room.vertical)) ? "Escaliers et ascenseurs alignés et accessibles à chaque étage." : "";
   $("planIssues").classList.toggle("bad", issues.length > 0);
 }
