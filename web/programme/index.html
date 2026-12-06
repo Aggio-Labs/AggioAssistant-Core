@@ -3083,9 +3083,9 @@ const TEMPLATES = [
  }
 ];
 const RELATIONS = {
-  required: { name: "Obligatoire", mark: "●", rest: 12, k: 0.06 },
-  wanted:   { name: "Souhaitable", mark: "○", rest: 45, k: 0.03 },
-  indirect: { name: "Indirect / visuel", mark: "┄", rest: 110, k: 0.01 },
+  required: { name: "Obligatoire", mark: "●", rest: 64, k: 0.06 },
+  wanted:   { name: "Souhaitable", mark: "○", rest: 90, k: 0.03 },
+  indirect: { name: "Indirect / visuel", mark: "┄", rest: 140, k: 0.01 },
   avoid:    { name: "À éviter", mark: "✕", rest: 260, k: 0.05 }
 };
 const REL_CYCLE = [null, "required", "wanted", "indirect", "avoid"];
@@ -3319,6 +3319,18 @@ function streetVector() {
   const a = ((base + (doc.project.northAngle || 0)) * Math.PI) / 180;
   return { x: Math.cos(a), y: Math.sin(a) };
 }
+// Room to breathe: a link line at least LINK_MIN px between its bubbles (its symbol fits in it), two
+// bubbles at least GAP_MIN apart, and no line within LINE_CLEAR of a bubble it does not join.
+const LINK_MIN = 56, GAP_MIN = 36, LINE_CLEAR = 22;
+// Room a bubble takes in the layout: its circle, its label when wider (a small room, the name of a
+// stair under its square), the pill of a circulation.
+function layoutRadius(r) {
+  if (r.circulation) return pillSize(r).w;
+  const R = radius(r);
+  if (r.vertical) return Math.max(R * 1.3, String(r.name).length * 3.3);
+  const size = Math.max(10, Math.min(14, R / 3.2)), word = Math.max(...String(r.name).split(" ").map((w) => w.length));
+  return Math.max(R, (word * size * 0.56) / 2 + 4);
+}
 function arrange(onlyMissing, rooms = visibleRooms()) {
   if (!rooms.length) return;
   // Several random starts; the layout of lowest score is kept (crossings, links through a bubble).
@@ -3326,7 +3338,7 @@ function arrange(onlyMissing, rooms = visibleRooms()) {
   const tries = onlyMissing ? 1 : 12;
   for (let t = 0; t < tries; t++) {
     const pos = simulate(onlyMissing, t, rooms);
-    const sc = score(pos, rooms);
+    const sc = score(pos, rooms) + linesOverBubbles(pos, rooms) * 5000;
     if (!best || sc < best.sc) best = { pos, sc };
   }
   rooms.forEach((r, i) => (r.layout = best.pos[i]));
@@ -3340,7 +3352,7 @@ function simulate(onlyMissing, seed, rooms) {
     let x, y;
     if (fixed.has(r.id)) { x = r.layout.x; y = r.layout.y; }
     else { const a = (i / rooms.length) * Math.PI * 2 + seed * 1.7; const rr = spread * (0.5 + Math.random() * 0.5); x = Math.cos(a) * rr; y = Math.sin(a) * rr; }
-    return { r, x, y, rad: r.circulation ? pillSize(r).w : radius(r), vx: 0, vy: 0 };
+    return { r, x, y, rad: layoutRadius(r), vx: 0, vy: 0 };
   });
   const byId = new Map(P.map((p) => [p.r.id, p]));
   for (let it = 0; it < 600; it++) {
@@ -3349,7 +3361,7 @@ function simulate(onlyMissing, seed, rooms) {
     for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) {
       const a = P[i], b = P[j];
       let dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 0.01;
-      const min = a.rad + b.rad + 18;
+      const min = a.rad + b.rad + GAP_MIN;
       const f = d < min ? (min - d) * 0.5 : 2500 / (d * d);
       dx /= d; dy /= d; a.vx -= dx * f; a.vy -= dy * f; b.vx += dx * f; b.vy += dy * f;
     }
@@ -3359,8 +3371,24 @@ function simulate(onlyMissing, seed, rooms) {
       let dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 0.01;
       const rest = a.rad + b.rad + rel.rest;
       if (l.relation === "avoid" && d > rest) continue;
-      const f = (d - rest) * rel.k; dx /= d; dy /= d;
+      let f = (d - rest) * rel.k; dx /= d; dy /= d;
+      // Never shorter than LINK_MIN: pushed apart firmly.
+      if (d < a.rad + b.rad + LINK_MIN) f = (d - a.rad - b.rad - LINK_MIN) * 0.5;
       a.vx += dx * f; a.vy += dy * f; b.vx -= dx * f; b.vy -= dy * f;
+    }
+    // A line that passes over a bubble: the bubble steps aside, the line the other way.
+    if (it > 150) for (const l of doc.links) {
+      const a = byId.get(l.a), b = byId.get(l.b); if (!a || !b || a === b) continue;
+      const dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy || 1;
+      for (const p of P) {
+        if (p === a || p === b) continue;
+        const t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2; if (t <= 0 || t >= 1) continue;
+        const qx = a.x + dx * t, qy = a.y + dy * t, ox = p.x - qx, oy = p.y - qy, d = Math.hypot(ox, oy) || 0.01, need = p.rad + LINE_CLEAR;
+        if (d >= need) continue;
+        const f = (need - d) * 0.35, ux = ox / d, uy = oy / d;
+        p.vx += ux * f; p.vy += uy * f;
+        a.vx -= ux * f * (1 - t) * 0.5; a.vy -= uy * f * (1 - t) * 0.5; b.vx -= ux * f * t * 0.5; b.vy -= uy * f * t * 0.5;
+      }
     }
     for (const p of P) {
       const z = zoneOf(p.r), shift = (privacyShift[z && z.privacy] ?? 0) + (p.r.isEntrance ? 120 : 0);
@@ -3373,7 +3401,62 @@ function simulate(onlyMissing, seed, rooms) {
       p.x += p.vx; p.y += p.vy;
     }
   }
+  cleanUp(P, byId, fixed);
   return P.map((p) => ({ x: p.x, y: p.y }));
+}
+// Last, a clean-up with only the rules of room: no bubbles too close, no link too short, no line
+// over a bubble; small steps, so the layout keeps its shape.
+function cleanUp(P, byId, fixed) {
+  for (let it = 0; it < 300; it++) {
+    let moved = 0;
+    const push = (p, x, y) => { if (fixed.has(p.r.id)) return; p.x += x; p.y += y; moved += Math.abs(x) + Math.abs(y); };
+    for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) {
+      const a = P[i], b = P[j], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 0.01;
+      const linked = doc.links.some((l) => (l.a === a.r.id && l.b === b.r.id) || (l.b === a.r.id && l.a === b.r.id));
+      const need = a.rad + b.rad + (linked ? LINK_MIN : GAP_MIN);
+      if (d >= need) continue;
+      const f = (need - d) / 2 * 0.6;
+      push(a, (-dx / d) * f, (-dy / d) * f); push(b, (dx / d) * f, (dy / d) * f);
+    }
+    for (const l of doc.links) {
+      const a = byId.get(l.a), b = byId.get(l.b); if (!a || !b || a === b) continue;
+      const dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy || 1;
+      for (const p of P) {
+        if (p === a || p === b) continue;
+        const t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2; if (t <= 0 || t >= 1) continue;
+        const ox = p.x - (a.x + dx * t), oy = p.y - (a.y + dy * t), d = Math.hypot(ox, oy) || 0.01, need = p.rad + LINE_CLEAR;
+        if (d >= need) continue;
+        const f = (need - d) * 0.5;
+        push(p, (ox / d) * f * 0.6, (oy / d) * f * 0.6);
+        push(a, (-ox / d) * f * 0.2, (-oy / d) * f * 0.2); push(b, (-ox / d) * f * 0.2, (-oy / d) * f * 0.2);
+      }
+    }
+    if (moved < 0.5) break;
+  }
+}
+// After a bubble is moved by hand: the others make room around it, nothing else changes.
+function tidyAround(id) {
+  const rooms = visibleRooms().filter((r) => !hostedAt.has(r.id));
+  const P = rooms.map((r) => ({ r, x: r.layout.x, y: r.layout.y, rad: layoutRadius(r) }));
+  const pos = P.map((p) => ({ x: p.x, y: p.y }));
+  if (!linesOverBubbles(pos, rooms)) return;
+  cleanUp(P, new Map(P.map((p) => [p.r.id, p])), new Set([id]));
+  P.forEach((p) => (p.r.layout = { x: p.x, y: p.y }));
+}
+// Lines that pass over a bubble they do not join, in a layout: what the clean-up must bring to none.
+function linesOverBubbles(pos, rooms) {
+  const idx = new Map(rooms.map((r, i) => [r.id, i])), rad = rooms.map(layoutRadius);
+  let n = 0;
+  for (const l of doc.links) {
+    if (!idx.has(l.a) || !idx.has(l.b) || l.a === l.b) continue;
+    const i = idx.get(l.a), j = idx.get(l.b), p = pos[i], q = pos[j], dx = q.x - p.x, dy = q.y - p.y, L2 = dx * dx + dy * dy || 1;
+    rooms.forEach((r, k) => {
+      if (k === i || k === j) return;
+      const t = ((pos[k].x - p.x) * dx + (pos[k].y - p.y) * dy) / L2; if (t <= 0 || t >= 1) return;
+      if (Math.hypot(p.x + dx * t - pos[k].x, p.y + dy * t - pos[k].y) < rad[k]) n++;
+    });
+  }
+  return n;
 }
 function score(pos, rooms) {
   const idx = new Map(rooms.map((r, i) => [r.id, i]));
@@ -5147,7 +5230,7 @@ function download(name, text, type = "application/json") {
       else if (r.host && r.host[lv]) { delete r.host[lv]; if (!Object.keys(r.host).length) delete r.host; }
       drag = null; changed(); return;
     }
-    if (drag.type === "room" && drag.moved) save();
+    if (drag.type === "room" && drag.moved) { tidyAround(drag.r.id); renderDiagram(); save(); }
     if (drag.type === "room" && !drag.moved && e.type === "pointerup") {
       // Double-click or double tap on a bubble: its details.
       const now = Date.now(), id = drag.r.id;
