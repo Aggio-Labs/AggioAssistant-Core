@@ -99,6 +99,10 @@ dialog textarea { height: 50vh; font-family: Consolas, monospace; font-size: 12p
 #menu { position: fixed; z-index: 20; display: none; min-width: 210px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 28px rgba(0,0,0,.22); padding: 6px; }
 #menu.open { display: block; }
 #menu .t { font-weight: 600; padding: 6px 10px 4px; }
+.relpick { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; }
+.relpick button { display: flex; align-items: center; gap: 6px; padding: 8px; font-size: 12px; min-height: 40px; }
+.relpick button.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.relpick button.on svg { color: var(--ink); }
 #menu .rels { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; padding: 4px 6px 6px; }
 #menu .rels button { display: flex; align-items: center; gap: 6px; padding: 8px; font-size: 12px; min-height: 40px; }
 #menu .rels svg { flex: none; }
@@ -641,6 +645,20 @@ function renderSheets() {
   $("sheets").innerHTML = `<h2 style="font-size:16px;margin:0 0 12px">${esc(doc.project.name || "Programme")}</h2>` + (out.join("") || "<p>Aucune pièce.</p>");
 }
 
+// ---------- type de lien par defaut : le dernier utilise ----------
+function relIcon(k) {
+  return {
+    required: '<line x1="2" y1="4" x2="26" y2="4" stroke="currentColor" stroke-width="2"/><line x1="2" y1="10" x2="26" y2="10" stroke="currentColor" stroke-width="2"/>',
+    wanted: '<line x1="2" y1="7" x2="26" y2="7" stroke="currentColor" stroke-width="2"/>',
+    indirect: '<line x1="2" y1="7" x2="26" y2="7" stroke="currentColor" stroke-width="2" stroke-dasharray="5 4"/>',
+    avoid: '<polyline points="2,7 6,3 10,11 14,3 18,11 22,3 26,7" stroke="#c92a2a" fill="none" stroke-width="1.8"/>' }[k];
+}
+function setDefaultRel(rel) {
+  if (!RELATIONS[rel]) return;
+  $("relation").value = rel;
+  try { localStorage.setItem(STORE + ".rel", rel); } catch (e) { /* rien */ }
+}
+
 // ---------- fenetre flottante et onglet Projet ----------
 function opt(map, v) { return Object.entries(map).map(([k, n]) => `<option value="${k}"${k === v ? " selected" : ""}>${esc(n)}</option>`).join(""); }
 function renderWin() {
@@ -699,7 +717,7 @@ function projectPanel(s) {
     <h2>Vérification</h2>
     <div id="problemsBox"></div>
     <h2>Utilisation</h2>
-    <p class="hint">Double-clic (ou double appui) sur le fond : nouvelle pièce. Glisser une pièce : la déplacer. <b>Clic droit</b> (ou <b>appui long</b> au doigt) sur une pièce : son menu, pour la lier à une autre, voir ses détails ou la supprimer. Aussi Maj + clic, ou <b>Lier</b>. Glisser le fond : déplacer la vue ; molette ou deux doigts : zoom. Suppr : effacer.</p>`;
+    <p class="hint">Double-clic (ou double appui) sur le fond : nouvelle pièce. Glisser une pièce : la déplacer. <b>Appui long</b> sur une pièce : tirer un lien jusqu'à une autre, du dernier type utilisé ; toucher le lien ensuite pour changer son type. <b>Double-clic</b> (double appui) ou <b>clic droit</b> sur une pièce : son menu (détails, lier, supprimer). Glisser le fond : déplacer la vue ; molette ou deux doigts : zoom. Suppr : effacer.</p>`;
   renderProblems();
   s.querySelectorAll("[data-p]").forEach((i) => i.addEventListener("change", () => {
     const k = i.dataset.p;
@@ -757,7 +775,8 @@ function renameRoom(r, value) {
 }
 function linkPanel(s, l) {
   const A = roomById(l.a), B = roomById(l.b);
-  s.innerHTML = `<label>Relation</label><select data-l="relation">${opt(Object.fromEntries(Object.entries(RELATIONS).map(([k, v]) => [k, v.name])), l.relation)}</select>
+  s.innerHTML = `<label>Type de lien</label>
+    <div class="relpick">${Object.entries(RELATIONS).map(([k, v]) => `<button data-rel="${k}" class="${k === l.relation ? "on" : ""}"><svg width="28" height="14">${relIcon(k)}</svg>${esc(v.name)}</button>`).join("")}</div>
     <label>Nature</label><select data-l="kind">${opt(KINDS, l.kind || "any")}</select>
     <label>Note</label><input data-l="note" value="${esc(l.note ?? "")}">
     <div class="row" style="margin-top:12px"><button id="del" class="danger">Supprimer le lien</button></div>`;
@@ -766,6 +785,7 @@ function linkPanel(s, l) {
     if (i.value && !(k === "kind" && i.value === "any")) l[k] = i.value; else delete l[k];
     changed();
   }));
+  s.querySelectorAll("[data-rel]").forEach((b) => (b.onclick = () => { l.relation = b.dataset.rel; setDefaultRel(l.relation); changed(); }));
   $("del").onclick = () => { sel = { type: "link", i: doc.links.indexOf(l) }; deleteSelection(); };
 }
 
@@ -825,7 +845,7 @@ function undoLast() {
 function setLinkMode(on) { linkMode = on; linkFrom = null; linkOnce = false; $("bLink").classList.toggle("on", on); $("wire").innerHTML = ""; renderDiagram(); }
 // Panneau du bas (telephone) : les details d'une piece ou d'un lien, ou le projet.
 function startLink(id, rel) {
-  $("relation").value = rel;
+  setDefaultRel(rel);
   linkMode = true; linkOnce = true; linkFrom = id; sel = null;
   $("bLink").classList.add("on"); render();
 }
@@ -833,21 +853,16 @@ function startLink(id, rel) {
 function openMenu(id, x, y) {
   const r = roomById(id); if (!r) return;
   sel = { type: "room", id }; render();
-  const icon = (k) => ({
-    required: '<line x1="2" y1="4" x2="26" y2="4" stroke="currentColor" stroke-width="2"/><line x1="2" y1="10" x2="26" y2="10" stroke="currentColor" stroke-width="2"/>',
-    wanted: '<line x1="2" y1="7" x2="26" y2="7" stroke="currentColor" stroke-width="2"/>',
-    indirect: '<line x1="2" y1="7" x2="26" y2="7" stroke="currentColor" stroke-width="2" stroke-dasharray="5 4"/>',
-    avoid: '<polyline points="2,7 6,3 10,11 14,3 18,11 22,3 26,7" stroke="#c92a2a" fill="none" stroke-width="1.8"/>' }[k]);
   const m = $("menu");
-  m.innerHTML = `<div class="t">${esc(r.name)}</div><div class="sub">Lier à une autre pièce</div>
-    <div class="rels">${Object.entries(RELATIONS).map(([k, v]) => `<button data-rel="${k}" role="menuitem"><svg width="28" height="14">${icon(k)}</svg>${esc(v.name)}</button>`).join("")}</div>
+  m.innerHTML = `<div class="t">${esc(r.name)}</div>
     <button class="item" data-act="details" role="menuitem">Détails</button>
+    <button class="item" data-act="link" role="menuitem">Lier à une autre pièce</button>
     <button class="item" data-act="delete" role="menuitem" style="color:var(--danger)">Supprimer</button>`;
   m.classList.add("open");
   const W = window.innerWidth, H = window.innerHeight, w = m.offsetWidth, h = m.offsetHeight;
   m.style.left = Math.max(8, Math.min(x + 6, W - w - 8)) + "px";
   m.style.top = Math.max(8, Math.min(y + 6, H - h - 8)) + "px";
-  m.querySelectorAll("[data-rel]").forEach((b) => (b.onclick = () => { closeMenu(); startLink(id, b.dataset.rel); }));
+  m.querySelector('[data-act="link"]').onclick = () => { closeMenu(); startLink(id, $("relation").value); };
   m.querySelector('[data-act="details"]').onclick = () => { closeMenu(); openWin({ type: "room", id }); };
   m.querySelector('[data-act="delete"]').onclick = () => { closeMenu(); sel = { type: "room", id }; deleteSelection(); };
   m.querySelector("button").focus();
@@ -870,13 +885,14 @@ function download(name, text) {
 
 // ---------- souris et clavier ----------
 (function pointer() {
-  // Souris, doigt et stylet : glisser une bulle la deplace ; un appui long sur une bulle tire un lien
-  // jusqu'a une autre ; glisser le fond deplace la vue ; deux doigts pincent pour zoomer ; double appui
+  // Souris, doigt et stylet : glisser une bulle la deplace ; un appui long sur une bulle tire tout de suite
+  // un lien (du dernier type utilise) jusqu'a une autre ; double-clic, double appui ou clic droit sur une
+  // bulle ouvre son menu ; glisser le fond deplace la vue ; deux doigts pincent pour zoomer ; double appui
   // sur le fond ajoute une piece.
   const svg = $("svg"), wire = $("wire");
   const HOLD_MS = 400, SLOP = 8;
   const pts = new Map();
-  let drag = null, hold = null, lastTap = null;
+  let drag = null, hold = null, lastTap = null, lastRoomTap = null;
   const toWorld = (e) => { const b = svg.getBoundingClientRect(); return { x: (e.clientX - b.left - view.x) / view.k, y: (e.clientY - b.top - view.y) / view.k }; };
   const local = (e) => { const b = svg.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; };
   const roomAt = (e) => { const t = document.elementFromPoint(e.clientX, e.clientY); const g = t && t.closest && t.closest("#rooms .room"); return g ? g.dataset.id : null; };
@@ -923,13 +939,15 @@ function download(name, text) {
       if (e.shiftKey && sel && sel.type === "room" && sel.id !== id) { connect(sel.id, id); return; }
       const r = roomById(id), w = toWorld(e);
       drag = { type: "room", r, dx: w.x - r.layout.x, dy: w.y - r.layout.y, sx: e.clientX, sy: e.clientY, moved: false };
-      // Appui long au doigt ou au stylet : le menu de la piece (a la souris, c'est le clic droit).
-      if (e.pointerType !== "mouse") hold = setTimeout(() => {
+      // Appui long, a la souris comme au doigt : un lien part de la bulle, sans menu.
+      const at = { clientX: e.clientX, clientY: e.clientY };
+      hold = setTimeout(() => {
         hold = null;
         if (drag && drag.type === "room" && !drag.moved) {
-          drag = null;
+          drag = { type: "wire", from: id, to: null, hold: true };
+          lastRoomTap = null;
           if (navigator.vibrate) try { navigator.vibrate(15); } catch (err) { /* refuse */ }
-          openMenu(id, e.clientX, e.clientY);
+          drawWire(at, id);
         }
       }, HOLD_MS);
       if (!(sel && sel.type === "room" && sel.id === id)) { sel = { type: "room", id }; render(); }
@@ -972,10 +990,17 @@ function download(name, text) {
       wire.innerHTML = "";
       const d = drag; drag = null;
       if (e.type === "pointerup" && d.to) { linkFrom = null; connect(d.from, d.to); }
+      else if (d.hold) renderDiagram();
       else if (!d.moved || linkOnce) setLinkMode(false);
       return;
     }
     if (drag.type === "room" && drag.moved) save();
+    if (drag.type === "room" && !drag.moved && e.type === "pointerup") {
+      // Double-clic ou double appui sur une bulle : son menu.
+      const now = Date.now(), id = drag.r.id;
+      if (lastRoomTap && lastRoomTap.id === id && now - lastRoomTap.t < 350) { lastRoomTap = null; drag = null; openMenu(id, e.clientX, e.clientY); return; }
+      lastRoomTap = { id, t: now };
+    }
     if (drag.type === "pan" && !drag.moved && e.type === "pointerup") {
       // Double appui sur le fond : nouvelle piece.
       const now = Date.now();
@@ -1046,6 +1071,8 @@ document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => show
 window.addEventListener("resize", () => applyView());
 
 // Interface pour la palette et les tests : lire ou remplacer le programme.
+$("relation").addEventListener("change", () => setDefaultRel($("relation").value));
+try { const r = localStorage.getItem(STORE + ".rel"); if (RELATIONS[r]) $("relation").value = r; } catch (e) { /* rien */ }
 window.programme = { get: exportDoc, set: (d) => load(d), problems: () => problems(), totals: () => totals() };
 if (window.chrome && window.chrome.webview) window.chrome.webview.addEventListener("message", (e) => { if (e.data && e.data.type === "load") load(e.data.programme); });
 
@@ -1053,11 +1080,11 @@ if (window.chrome && window.chrome.webview) window.chrome.webview.addEventListen
 (function tip() {
   const touch = matchMedia("(pointer: coarse)").matches;
   $("tipText").textContent = touch
-    ? "Double appui : nouvelle pièce · Appui long sur une pièce : lier, détails, supprimer"
-    : "Double-clic : nouvelle pièce · Clic droit sur une pièce : lier, détails, supprimer";
-  let seen = false; try { seen = localStorage.getItem(STORE + ".tip") === "1"; } catch (e) { /* rien */ }
+    ? "Appui long sur une pièce : tirer un lien · Double appui : menu de la pièce, ou nouvelle pièce sur le fond"
+    : "Double-clic sur le fond : nouvelle pièce · Clic long sur une pièce : tirer un lien · Double-clic ou clic droit : son menu";
+  let seen = false; try { seen = localStorage.getItem(STORE + ".tip2") === "1"; } catch (e) { /* rien */ }
   if (!seen) $("tip").classList.add("open");
-  $("tipX").onclick = () => { $("tip").classList.remove("open"); try { localStorage.setItem(STORE + ".tip", "1"); } catch (e) { /* rien */ } };
+  $("tipX").onclick = () => { $("tip").classList.remove("open"); try { localStorage.setItem(STORE + ".tip2", "1"); } catch (e) { /* rien */ } };
 })();
 
 // ---------- demarrage ----------
