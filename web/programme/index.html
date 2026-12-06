@@ -4205,7 +4205,11 @@ function planNameCirculation(cells, F) {
   for (const c of free) if (!give.has(c)) give.set(c, bubbles.reduce((a, b) => (near(c, b) > near(c, a) ? b : a), bubbles[0]));
   return cells.map((c) => (give.has(c) ? { ...c, room: give.get(c), name: give.get(c).name } : c));
 }
-function planGross(rooms) { const f = doc.project.grossFactor || 1; return rooms.filter((r) => !r.vertical && !r.circulation).reduce((a, r) => a + r.area * (r.count || 1) * (r.exterior ? 1 : f), 0); }
+function planGross(rooms) { const f = doc.project.grossFactor || 1; return rooms.filter((r) => !r.vertical && !r.circulation).reduce((a, r) => a + planArea(r) * (r.count || 1) * (r.exterior ? 1 : f), 0); }
+// The minimums are a rule, not a note: a room is drawn with at least the minimum area of its kind, and
+// a room still drawn too narrow or too small is grown (planBoost) and the plan made again.
+let planBoost = new Map(), planRound = 0;
+function planArea(r) { const n = roomNorm(r); return Math.max(r.area, (n && n.minArea) || 0) * (planBoost.get(r.id) || 1); }
 
 // ---------- plan: geometry ----------
 const rectPoly = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
@@ -4300,7 +4304,7 @@ function planItems(F, rnd, jitter) {
   F.rooms.forEach((r, i) => {
     if (r.vertical) return;
     const n = r.count || 1;
-    for (let k = 0; k < n; k++) items.push({ room: r, key: r.id + "#" + k, name: r.name, area: r.area, zone: r.zone, minW: roomMinWidth(r),
+    for (let k = 0; k < n; k++) items.push({ room: r, key: r.id + "#" + k, name: r.name, area: planArea(r), zone: r.zone, minW: roomMinWidth(r),
       mu: (pts[i].u - u0) / (u1 - u0 || 1) + (rnd() - 0.5) * jitter + k * 0.001,
       mt: r.isEntrance ? -1 : (pts[i].t - t0) / (t1 - t0 || 1) + (rnd() - 0.5) * jitter });
   });
@@ -4310,21 +4314,34 @@ function planItems(F, rnd, jitter) {
 function planSlice(rect, items, rnd, out) {
   if (!items.length) return;
   if (items.length === 1) { out.push({ ...items[0], poly: rectPoly(rect.x, rect.y, rect.w, rect.h) }); return; }
-  const across = rect.w >= rect.h, key = across ? "mu" : "mt";
-  const list = [...items].sort((a, b) => a[key] - b[key]);
-  const total = list.reduce((a, it) => a + it.area, 0);
   const asp = (w, h) => Math.max(w / h, h / w);
-  let best = null, a1 = 0;
-  for (let k = 1; k < list.length; k++) {
-    a1 += list[k - 1].area;
-    const f = a1 / total;
-    const [w1, h1, w2, h2] = across ? [rect.w * f, rect.h, rect.w * (1 - f), rect.h] : [rect.w, rect.h * f, rect.w, rect.h * (1 - f)];
-    // A room alone in its piece narrower than its minimum costs much: the cut is avoided.
-    const narrow = (w, h, it) => Math.max(0, (it.minW || 0) - Math.min(w, h)) * 8;
-    const cost = (k === 1 ? asp(w1, h1) - 1 + narrow(w1, h1, list[0]) : 0) + (k === list.length - 1 ? asp(w2, h2) - 1 + narrow(w2, h2, list[k]) : 0) + Math.abs(f - 0.5) * 2 + rnd() * 0.4;
-    if (!best || cost < best.cost) best = { k, f, cost };
+  // Can a piece hold its rooms, each at least its minimum width? In a row along its long side, or in
+  // two rows when it is deep enough.
+  const fits = (w, h, its) => {
+    const mins = its.map((it) => it.minW || 0), big = Math.max(0, ...mins), sum = mins.reduce((x, y) => x + y, 0);
+    const lo = Math.min(w, h), hi = Math.max(w, h);
+    if (lo < big - 0.01) return false;
+    return its.length === 1 || hi >= sum * 0.98 || (lo >= 2 * big && hi >= sum / 2);
+  };
+  let best = null;
+  // Both ways are tried: across the longer side first (as a treemap), across the shorter one when only
+  // it keeps every room wide enough.
+  for (const across of [rect.w >= rect.h, rect.w < rect.h]) {
+    const key = across ? "mu" : "mt";
+    const list = [...items].sort((a, b) => a[key] - b[key]);
+    const total = list.reduce((a, it) => a + it.area, 0);
+    let a1 = 0;
+    for (let k = 1; k < list.length; k++) {
+      a1 += list[k - 1].area;
+      const f = a1 / total;
+      const [w1, h1, w2, h2] = across ? [rect.w * f, rect.h, rect.w * (1 - f), rect.h] : [rect.w, rect.h * f, rect.w, rect.h * (1 - f)];
+      const A = list.slice(0, k), B = list.slice(k);
+      const cost = (k === 1 ? asp(w1, h1) - 1 : 0) + (k === list.length - 1 ? asp(w2, h2) - 1 : 0) + Math.abs(f - 0.5) * 2 + rnd() * 0.4 +
+        (across === rect.w >= rect.h ? 0 : 0.6) + (fits(w1, h1, A) ? 0 : 100) + (fits(w2, h2, B) ? 0 : 100);
+      if (!best || cost < best.cost) best = { k, f, cost, across, list };
+    }
   }
-  const { k, f } = best;
+  const { k, f, across, list } = best;
   const [r1, r2] = across
     ? [{ x: rect.x, y: rect.y, w: rect.w * f, h: rect.h }, { x: rect.x + rect.w * f, y: rect.y, w: rect.w * (1 - f), h: rect.h }]
     : [{ x: rect.x, y: rect.y, w: rect.w, h: rect.h * f }, { x: rect.x, y: rect.y + rect.h * f, w: rect.w, h: rect.h * (1 - f) }];
@@ -4619,13 +4636,19 @@ function planRing(F, frame, rnd, jitter) {
   const isU = frame.form === "u", c = planCreativity / 100, f = doc.project.grossFactor || 1;
   const items = planItems(F, rnd, jitter);
   const core = frame.core;
-  let d = Math.max(frame.unitDepth * 0.8, core ? core.cd + 1.5 : 0, 4.5);
+  // The bands at least as deep as the widest minimum of the rooms, and the core with its hall.
+  const dMin = Math.max(3.2, ...items.map((it) => (it.minW || 0) + 0.2), core ? core.cd + 1.5 : 0);
+  let d = Math.max(frame.unitDepth * 0.8, dMin, 4.5);
   const hubW = Math.max(4, core ? core.cw + 1 : 0);
-  const A = items.reduce((a, it) => a + it.area, 0) * f + hubW * d;
-  // Outer W x D, W = 1.2 D: the ring (court: 4 bands, U: 3) holds A.
-  let D = isU ? (A + 2 * d * d) / (3.4 * d) : (A + 4 * d * d) / (4.4 * d);
-  let W = 1.2 * D;
-  if (W - 2 * d < 2 || D - (isU ? d : 2 * d) < 2) { D = Math.sqrt(A / 1.2); W = 1.2 * D; d = Math.min(d, D / 3); }
+  // Outer W x D, W = 1.2 D: the ring (court: 4 bands, U: 3) holds the rooms; a small building takes
+  // shallower bands (never under dMin) so its court stays open, at least 2 m wide, and its side
+  // bands at least dMin long: a side band shorter than that would cut rooms under their minimum.
+  const net = items.reduce((a, it) => a + it.area, 0) * f;
+  const size = (d) => { const A = net + hubW * d, D = isU ? (A + 2 * d * d) / (3.4 * d) : (A + 4 * d * d) / (4.4 * d); return [D, 1.2 * D]; };
+  const open = (D, W, d) => W - 2 * d >= 2 && D - (isU ? d : 2 * d) >= dMin;
+  let [D, W] = size(d);
+  while (!open(D, W, d) && d > dMin) { d = Math.max(dMin, d - 0.25); [D, W] = size(d); }
+  if (!open(D, W, d)) { D = Math.max(D, (isU ? d : 2 * d) + dMin); W = Math.max(1.2 * D, 2 * d + 2); }
   // The bands in path order from the hub, each with the direction the path runs along it.
   const bands = isU
     ? [{ x: 0, y: D - d, w: (W - hubW) / 2, h: d, dir: "-x" }, { x: 0, y: 0, w: d, h: D - d, dir: "-y" }, { x: W - d, y: 0, w: d, h: D - d, dir: "+y" }, { x: (W + hubW) / 2, y: D - d, w: (W - hubW) / 2, h: d, dir: "-x" }]
@@ -4843,7 +4866,7 @@ function planScore(cells) {
     if (!ok) score -= 6;
   }
   // Rooms narrower than the minimum of their kind.
-  for (const r of cells) { if (!r.room || r.shaft) continue; const m = roomMinWidth(r.room); if (m && polyMinWidth(r.poly) < m - 0.05) score -= 3; }
+  for (const r of cells) { if (!r.room || r.shaft || r.room.circulation || r.room.vertical) continue; const m = roomMinWidth(r.room); if (m && polyMinWidth(r.poly) < m - 0.05) score -= 40; }
   for (const r of cells) {
     if (!r.room || r.room.vertical || r.room.circulation || PLAN_HALLS.test(r.name)) continue;
     const b = polyBox(r.poly), a = Math.max((b.x1 - b.x0) / (b.y1 - b.y0 || 1), (b.y1 - b.y0) / (b.x1 - b.x0 || 1));
@@ -4860,8 +4883,30 @@ function planFormOf(floors) {
   if (c >= 55) return "split";
   return zones >= 3 ? "t" : "l";
 }
-// Every floor, best of PLAN_TRIES cuts for the variant asked.
+// Every floor, best of PLAN_TRIES cuts for the variant asked, made again with the rooms too narrow or
+// too small grown until every room meets its minimum (6 rounds at most; what remains is listed).
 function planAll() {
+  planBoost = new Map();
+  let best = null;
+  for (let round = 0; round < 10; round++) {
+    planRound = round;
+    const B = planAttempt(); if (!B) { planRound = 0; return null; }
+    const viol = B.plans.flatMap((P) => P.viol), grown = [...planBoost.values()].reduce((a, x) => a + x - 1, 0);
+    if (!best || viol.length < best.viol.length || (viol.length === best.viol.length && grown < best.grown)) best = { B, viol, grown, boost: new Map(planBoost) };
+    if (!viol.length) break;
+    // Grown a step at a time, 1.6 times its area at most: past that the room cannot be helped this way.
+    let more = false;
+    for (const v of viol) { const g = planBoost.get(v.room.id) || 1, n = Math.min(1.6, g * Math.min(v.grow, 1.25)); if (n > g + 0.001) { planBoost.set(v.room.id, n); more = true; } }
+    if (!more && round >= 5) break;   // grown all it can: other cuts still tried a few rounds
+  }
+  planBoost = best.boost;
+  // Rooms drawn larger than programmed, to meet their minimum: told, not hidden.
+  best.B.grown = doc.rooms.filter((r) => !r.vertical && !r.circulation && planArea(r) > r.area * 1.02).map((r) => `${r.name} ${fmt(planArea(r))} m²`);
+  for (const P of best.B.plans) P.issues.push(...P.viol.map((v) => v.text));
+  planBoost = new Map(); planRound = 0;
+  return best.B;
+}
+function planAttempt() {
   const floors = planLevels().map((lv) => { const all = planRoomsOn(lv), rooms = all.filter((r) => !r.circulation); return { lv, rooms, circ: all.filter((r) => r.circulation), gross: planGross(rooms) }; }).filter((F) => F.rooms.length);
   if (!floors.length) return null;
   const verticals = doc.rooms.filter((r) => r.vertical && floors.some((F) => F.rooms.includes(r)));
@@ -4887,8 +4932,8 @@ function planAll() {
   let best = null;
   const tries = form === "fluid" ? 6 : PLAN_TRIES;
   for (let t = 0; t < tries; t++) {
-    const rnd = planRandom(planVariant * 7919 + t * 104729 + 17);
-    const jitter = t === 0 && planVariant === 0 ? 0 : 0.12 + 0.25 * rnd();
+    const rnd = planRandom(planVariant * 7919 + t * 104729 + planRound * 15485863 + 17);
+    const jitter = t === 0 && planVariant === 0 && planRound === 0 ? 0 : 0.12 + 0.25 * rnd();
     const plans = floors.map((F) => ({ lv: F.lv, cells: planNameCirculation(make(F, frame, rnd, jitter), F) }));
     const sc = plans.map((P) => planScore(P.cells)), total = sc.reduce((a, s) => a + s.score, 0);
     if (!best || total > best.total) best = { plans, sc, total };
@@ -4915,14 +4960,13 @@ function planAll() {
       if (!w) where.set(cl.room.id, c);
       else if (Math.hypot(c[0] - w[0], c[1] - w[1]) > tol) P.issues.push(`${cl.room.name} décalé : ${P.lv.name}`);
     }
-    // Rooms under the minimum width or area of their kind.
-    const seen = new Set();
+    // Rooms under the minimum width or area of their kind: grown and made again by planAll.
+    P.viol = [];
     for (const cl of P.cells) {
-      if (!cl.room || cl.shaft || cl.room.vertical || seen.has(cl.room.id)) continue;
+      if (!cl.room || cl.shaft || cl.room.vertical || cl.room.circulation || P.viol.some((v) => v.room === cl.room)) continue;
       const m = roomMinWidth(cl.room), n = roomNorm(cl.room), w = polyMinWidth(cl.poly), a = Math.abs(polyArea(cl.poly));
-      if (cl.room.circulation) { const cs = P.cells.filter((x) => x.room === cl.room); if (m && cs.every((x) => polyMinWidth(x.poly) < m - 0.05)) { seen.add(cl.room.id); P.issues.push(`${cl.room.name} : ${fmt(Math.max(...cs.map((x) => polyMinWidth(x.poly))))} m de large, min. ${fmt(m)} m (${P.lv.name})`); } continue; }
-      if (m && w < m - 0.05) { seen.add(cl.room.id); P.issues.push(`${cl.room.name} : ${fmt(w)} m de large, min. ${fmt(m)} m (${P.lv.name})`); }
-      else if (n && n.minArea && a < n.minArea - 0.1) { seen.add(cl.room.id); P.issues.push(`${cl.room.name} : ${fmt(a)} m², min. ${fmt(n.minArea)} m² (${P.lv.name})`); }
+      if (m && w < m - 0.05) P.viol.push({ room: cl.room, text: `${cl.room.name} : ${fmt(w)} m de large, min. ${fmt(m)} m (${P.lv.name})`, grow: Math.min(2, Math.max(1.12, (m / w) ** 2)) });
+      else if (n && n.minArea && a < n.minArea - 0.1) P.viol.push({ room: cl.room, text: `${cl.room.name} : ${fmt(a)} m², min. ${fmt(n.minArea)} m² (${P.lv.name})`, grow: Math.min(2, Math.max(1.05, (n.minArea / a) * 1.03)) });
     }
     const b = P.cells.map((c) => polyBox(c.poly));
     P.box = { x0: Math.min(...b.map((x) => x.x0)), y0: Math.min(...b.map((x) => x.y0)), x1: Math.max(...b.map((x) => x.x1)), y1: Math.max(...b.map((x) => x.y1)) };
@@ -5004,7 +5048,7 @@ function planSvgText(B, opts = {}) {
       lines.push(cur);
       const top = py - ((lines.length - 1) * fs) / 2 - fs * 0.3;
       lines.forEach((t, k) => g.push(`<text x="${px.toFixed(1)}" y="${(top + k * fs).toFixed(1)}" text-anchor="middle" font-size="${fs.toFixed(1)}" font-weight="600" fill="${ink}">${esc(t)}</text>`));
-      if (r.room) g.push(`<text x="${px.toFixed(1)}" y="${(top + lines.length * fs).toFixed(1)}" text-anchor="middle" font-size="${(fs - 1.5).toFixed(1)}" fill="#495057">${fmt(r.room.circulation ? Math.abs(polyArea(r.poly)) : r.room.area)} m²</text>`);
+      if (r.room) g.push(`<text x="${px.toFixed(1)}" y="${(top + lines.length * fs).toFixed(1)}" text-anchor="middle" font-size="${(fs - 1.5).toFixed(1)}" fill="#495057">${fmt(Math.abs(polyArea(r.poly)))} m²</text>`);
     }
     const h = (bx.y1 - bx.y0) * sc + 30;
     g.push(`<line x1="${X0}" y1="${h + 8}" x2="${X0 + (bx.x1 - bx.x0) * sc}" y2="${h + 8}" stroke="#adb5bd" stroke-width="5"/><text x="${X0 + ((bx.x1 - bx.x0) * sc) / 2}" y="${h + 26}" text-anchor="middle" font-size="11" fill="#868e96">RUE</text>`);
@@ -5075,7 +5119,8 @@ function renderPlan() {
   const req = B.shown.reduce((a, P) => a + P.req, 0), ok = B.shown.reduce((a, P) => a + P.reqOk, 0);
   const saved = (doc.plans || []).find((p) => B.shown.some((P) => P.lv.id === p.level));
   $("planInfo").textContent = [planForm === "auto" ? `Forme : ${PLAN_FORMS[B.form]}` : null, `Variante ${planVariant + 1}`, req ? `liens obligatoires respectés : ${ok} sur ${req}` : null,
-    saved ? `plan enregistré le ${saved.date} (variante ${saved.variant + 1})` : null].filter(Boolean).join(" · ");
+    saved ? `plan enregistré le ${saved.date} (variante ${saved.variant + 1})` : null,
+    B.grown && B.grown.length ? `agrandies aux minimums : ${B.grown.join(", ")}` : null].filter(Boolean).join(" · ");
   const issues = B.plans.flatMap((P) => P.issues);
   $("planIssues").textContent = issues.length ? "À revoir : " + issues.join(" · ") : B.plans.some((P) => P.cells.some((c) => c.room && c.room.vertical)) ? "Escaliers et ascenseurs alignés et accessibles à chaque étage." : "";
   $("planIssues").classList.toggle("bad", issues.length > 0);
