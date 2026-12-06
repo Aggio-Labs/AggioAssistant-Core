@@ -26,6 +26,8 @@
           "additionalProperties": { "type": "object", "properties": { "minWidth": { "type": "number", "description": "Narrowest side, m." }, "minArea": { "type": "number", "description": "Area, m2." } } }
         },
         "grossFactor": { "type": "number", "minimum": 1, "description": "Gross to net ratio (walls, circulation), set by the type of building: about 1.10 single-family (open plans), 1.15 multiplex, 1.20 apartment tower, more for commercial." },
+        "autoCirculation": { "type": "boolean", "description": "false turns off the circulation rule: on each floor where 3 rooms or more (2 dwellings or more) must each be reached on their own, a passage (house) or common corridor (other buildings) is added and linked. Default true." },
+        "circulationOff": { "type": "array", "items": { "type": "string" }, "description": "Levels whose circulation the user deleted: the rule leaves them alone." },
         "notes": { "type": "string" }
       }
     },
