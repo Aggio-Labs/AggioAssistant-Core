@@ -209,6 +209,7 @@ dialog textarea { height: 50vh; font-family: Consolas, monospace; font-size: 12p
         <label class="creat">Forme <select id="planFormS" style="width:auto"></select></label>
         <label class="creat">Créativité <input id="planCreat" type="range" min="0" max="100" step="5"> <span id="planCreatV"></span></label>
         <label class="creat"><input id="planLotC" type="checkbox" style="width:auto"> Terrain</label>
+        <label class="creat" title="Chaque logement découpé en ses pièces, ou seulement les suites"><input id="planDetailC" type="checkbox" style="width:auto"> Vue détaillée</label>
         <label class="creat" title="Ce que change Autre variante : peu satisfait, la forme du bâtiment ; à moitié, l'arrangement des pièces ; satisfait, quelques pièces déplacées">Satisfaction <input id="planSatis" type="range" min="0" max="100" step="5"> <span id="planSatisV"></span></label>
         <button id="planNext" title="Une autre proposition, selon la satisfaction">Autre variante</button>
         <button id="planSave" class="primary" title="Garder ce plan dans le programme, pour le rapport et AutoCAD">Enregistrer le plan</button>
@@ -4493,6 +4494,7 @@ function roomPanel(s, r) {
     <div class="row" style="margin-top:6px"><label style="margin:0;color:var(--ink)"><input type="checkbox" data-b="isEntrance" style="width:auto"${r.isEntrance ? " checked" : ""}> Entrée</label>
     <label style="margin:0;color:var(--ink)" title="Extérieur, garage ou stationnement : hors superficie brute"><input type="checkbox" data-b="exterior" style="width:auto"${r.exterior ? " checked" : ""}> Hors brut</label>
     ${projectType().units || r.unit ? `<label style="margin:0;color:var(--ink)" title="Compté dans le nombre de logements"><input type="checkbox" data-b="unit" style="width:auto"${r.unit ? " checked" : ""}> Logement</label>` : ""}</div>`}
+    ${r.unit ? suitePanelHtml(r) : ""}
     <label>Exigences et options</label>
     <div id="reqs">${(r.requirements || []).map((q, i) => `<div class="req"><input data-q="${i}" data-f="text" value="${esc(q.text)}">
       <select data-q="${i}" data-f="priority">${opt(PRIOS, q.priority || "wanted")}</select><button data-qdel="${i}" title="Retirer">×</button>
@@ -4525,7 +4527,24 @@ function roomPanel(s, r) {
   s.querySelectorAll("[data-b]").forEach((i) => i.addEventListener("change", () => { if (i.checked) r[i.dataset.b] = true; else delete r[i.dataset.b]; changed(false); }));
   s.querySelectorAll("[data-q]").forEach((i) => i.addEventListener("change", () => { r.requirements[+i.dataset.q][i.dataset.f] = i.value; changed(false); }));
   s.querySelectorAll("[data-qdel]").forEach((b) => b.addEventListener("click", () => { r.requirements.splice(+b.dataset.qdel, 1); if (!r.requirements.length) delete r.requirements; changed(); }));
+  if (r.unit) bindSuitePanel(s, r);
   $("addReq").onclick = () => { (r.requirements = r.requirements || []).push({ category: "other", text: "", priority: "wanted" }); changed(); s.querySelector("#reqs .req:last-child input")?.focus(); };
+}
+// The rooms of a dwelling, in its window: proposed from its type until changed, then its own.
+function suitePanelHtml(r) {
+  const list = suiteOf(r), tot = list.reduce((a, x) => a + (x.area || 0), 0);
+  return `<label>Pièces du logement${r.suite ? "" : " (proposées selon le type)"}</label>
+    <div id="suite">${list.map((x, i) => `<div class="req" style="grid-template-columns:1fr 70px 110px auto"><input data-su="${i}" data-f="name" value="${esc(x.name)}"><input data-su="${i}" data-f="area" type="number" min="0.5" step="0.5" value="${esc(x.area)}">
+      <select data-su="${i}" data-f="kind">${Object.entries(SUITE_KINDS).map(([k, n]) => `<option value="${k}"${k === x.kind ? " selected" : ""}>${n}</option>`).join("")}</select><button data-sudel="${i}" title="Retirer">×</button></div>`).join("")}</div>
+    <p class="hint">Total ${fmt(tot)} m² sur ${fmt(r.area)} m²${Math.abs(tot - r.area) > 0.5 ? " : le plan les ajuste à la superficie du logement" : ""}. Cocher <b>Vue détaillée</b> dans le plan pour les voir.</p>
+    <div class="row"><button id="suiteAdd">+ Pièce du logement</button>${r.suite ? `<button id="suiteReset">Proposer selon le type</button>` : ""}</div>`;
+}
+function bindSuitePanel(s, r) {
+  const own = () => (r.suite = r.suite && r.suite.length ? r.suite : suiteDefault(r).map((x) => ({ ...x })));
+  s.querySelectorAll("[data-su]").forEach((i) => i.addEventListener("change", () => { const x = own()[+i.dataset.su]; x[i.dataset.f] = i.type === "number" ? Math.max(0.5, num(i.value, x.area)) : i.value; changed(); }));
+  s.querySelectorAll("[data-sudel]").forEach((b) => (b.onclick = () => { own().splice(+b.dataset.sudel, 1); if (!r.suite.length) delete r.suite; changed(); }));
+  $("suiteAdd").onclick = () => { own().push({ name: "Pièce", kind: "storage", area: 4 }); changed(); };
+  if ($("suiteReset")) $("suiteReset").onclick = () => { delete r.suite; changed(); };
 }
 // Takes the stairs and elevators out of the rooms or links that are gone.
 function dropHost(gone) {
@@ -4603,6 +4622,7 @@ function planNextVariant() {
   renderPlan();
 }
 let planForm = "auto";
+let planDetail = false;          // each dwelling cut into its own rooms on the plan
 let planLot = true;              // the lot and its setbacks drawn around the plan
 
 function planRandom(seed) { let s = (seed >>> 0) || 1; return () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296); }
@@ -5996,10 +6016,64 @@ function planDoorLines(d) {
 
 // ---------- plan: drawing and export ----------
 function planColor(r) { return r.room && !r.room.circulation ? colorOf(r.room) : "#dee2e6"; }
+// ---------- dwellings in detail ----------
+// The rooms of a dwelling (r.suite: name, area, kind), or, until they are given, the rooms its type
+// usually holds (3½: one bedroom, 4½: two, 5½: three; a studio: one room), sized to its area.
+const SUITE_KINDS = { living: "Séjour", kitchen: "Cuisine", bedroom: "Chambre", bath: "Salle de bain", storage: "Rangement", entry: "Entrée" };
+function suiteDefault(r) {
+  const m = String(r.name).match(/(\d+)\s*(?:½|1\/2|\.5)/), studio = /studio|1½/i.test(r.name);
+  const beds = studio ? 0 : m ? Math.max(1, +m[1] - 2) : 2;
+  const list = studio ? [["Séjour et chambre", "living", 20], ["Cuisine", "kitchen", 7], ["Salle de bain", "bath", 5], ["Entrée", "entry", 3]]
+    : [["Séjour", "living", 18], ["Cuisine", "kitchen", 10], ["Chambre principale", "bedroom", 13], ...Array.from({ length: beds - 1 }, (_, i) => [beds > 2 ? `Chambre ${i + 2}` : "Chambre", "bedroom", 10]), ["Salle de bain", "bath", 6], ["Rangement", "storage", 3], ["Entrée", "entry", 4]];
+  const w = list.reduce((a, x) => a + x[2], 0), A = r.area || w;
+  return list.map(([name, kind, a]) => ({ name, kind, area: Math.round((a * A) / w * 2) / 2 }));
+}
+function suiteOf(r) { return r.suite && r.suite.length ? r.suite : suiteDefault(r); }
+// The cell of a dwelling cut into its rooms: from the wall of its door (on the corridor, the
+// stair or the hall), a band of the entrance, the kitchen, the bathroom and the storage; behind it,
+// along the facade, the living room and the bedrooms, which need windows. The kitchen opens on the
+// living room (both at the same end).
+function planDetailCells(P) {
+  const out = [];
+  for (const c of P.cells) {
+    if (!c.room || !c.room.unit || c.ext || c.shaft || c.outdoor || c.poly.length !== 4) { out.push(c); continue; }
+    // The wall of its door: shared with a circulation, a stair or a room of another kind.
+    const others = P.cells.filter((o) => o !== c && !o.court && !o.outdoor && o.room !== c.room);
+    let e = 0, best = -1;
+    for (let i = 0; i < 4; i++) {
+      const seg = [c.poly[i], c.poly[(i + 1) % 4]];
+      const w = others.reduce((a, o) => { const sh = planShared(seg.concat([seg[1], seg[0]]), o.poly); return a + (sh ? sh.len * (planIsCirc(o) || (o.room && o.room.vertical) ? 3 : 1) : 0); }, 0);
+      if (w > best) { best = w; e = i; }
+    }
+    const A = c.poly[e], B = c.poly[(e + 1) % 4], C = c.poly[(e + 2) % 4], D = c.poly[(e + 3) % 4];
+    const at = (u, v) => [(1 - v) * ((1 - u) * A[0] + u * B[0]) + v * ((1 - u) * D[0] + u * C[0]), (1 - v) * ((1 - u) * A[1] + u * B[1]) + v * ((1 - u) * D[1] + u * C[1])];
+    const rooms = suiteOf(c.room), wet = rooms.filter((x) => /kitchen|bath|storage|entry/.test(x.kind)), dry = rooms.filter((x) => !wet.includes(x));
+    const order = (l) => [...l].sort((x, y) => ["kitchen", "living", "entry", "bath", "storage", "bedroom"].indexOf(x.kind) - ["kitchen", "living", "entry", "bath", "storage", "bedroom"].indexOf(y.kind));
+    const tot = rooms.reduce((a, x) => a + x.area, 0) || 1, vb = dry.length && wet.length ? wet.reduce((a, x) => a + x.area, 0) / tot : wet.length ? 1 : 0;
+    out.push({ ...c, outline: true });
+    // A band too narrow for its rooms side by side (2.6 m each at least) is cut in rows.
+    const Lu = Math.hypot(B[0] - A[0], B[1] - A[1]);
+    const row = (list, v0, v1) => { const t = list.reduce((a, x) => a + x.area, 0) || 1; let u = 0;
+      list.forEach((x, i) => { const u1 = i === list.length - 1 ? 1 : u + x.area / t;
+        out.push({ room: c.room, key: c.key + "-d" + out.length, name: x.name, area: x.area, detail: true, poly: [at(u, v0), at(u1, v0), at(u1, v1), at(u, v1)] }); u = u1; }); };
+    const band = (list, v0, v1) => {
+      if (!list.length) return;
+      const n = Math.min(list.length, Math.max(1, Math.ceil((list.length * 2.6) / Math.max(Lu, 0.1)))), t = list.reduce((a, x) => a + x.area, 0) || 1;
+      const rows = Array.from({ length: n }, () => []); let acc = 0;
+      for (const x of list) { rows[Math.min(n - 1, Math.floor(((acc + x.area / 2) / t) * n))].push(x); acc += x.area; }
+      let v = v0;
+      rows.filter((r) => r.length).forEach((r, i, all) => { const v1r = i === all.length - 1 ? v1 : v + ((v1 - v0) * r.reduce((a, x) => a + x.area, 0)) / t; row(r, v, v1r); v = v1r; });
+    };
+    band(order(wet), 0, vb); band(order(dry), vb, 1);
+  }
+  return out;
+}
 function planBuild() {
   const all = planAll(); if (!all) return null;
-  const shown = showAll() ? all.plans : all.plans.filter((P) => P.lv.id === curLevel);
-  return { ...all, shown: shown.length ? shown : all.plans };
+  let shown = showAll() ? all.plans : all.plans.filter((P) => P.lv.id === curLevel);
+  if (!shown.length) shown = all.plans;
+  if (planDetail) shown = shown.map((P) => ({ ...P, cells: planDetailCells(P) }));
+  return { ...all, shown };
 }
 // The lot around the building: the building centred in the buildable envelope, at the front setback.
 function planLotOf(B) {
@@ -6034,6 +6108,7 @@ function planSvgText(B, opts = {}) {
     }
     for (const r of P.cells) g.push(r.court
       ? `<polygon points="${pts(r.poly, X0, bx)}" fill="#d3f9d8" fill-opacity="0.6" stroke="none"/>`
+      : r.detail ? `<polygon points="${pts(r.poly, X0, bx)}" fill="none" stroke="${ink}" stroke-width="0.8" stroke-linejoin="round"/>`
       : r.outdoor ? `<polygon points="${pts(r.poly, X0, bx)}" fill="${planColor(r)}" fill-opacity="0.15" stroke="${ink}" stroke-width="1" stroke-dasharray="5 3" stroke-linejoin="round"/>`
       : `<polygon points="${pts(r.poly, X0, bx)}" fill="${r.shaft ? "#f1f3f5" : planColor(r)}" fill-opacity="${r.room && !r.room.circulation ? 0.35 : 0.5}" stroke="${ink}" stroke-width="2" stroke-linejoin="round"/>`);
     for (const d of P.doors) {
@@ -6042,7 +6117,7 @@ function planSvgText(B, opts = {}) {
       for (const l of L.lines) g.push(`<polyline points="${pts(l, X0, bx)}" fill="none" stroke="${d.kind === "entrance" ? "#e8772e" : ink}" stroke-width="${d.kind === "entrance" ? 2 : 1.1}"/>`);
     }
     for (const r of P.cells) {
-      if (r.shaft || r.ext) continue;
+      if (r.shaft || r.ext || r.outline) continue;
       const [cx, cy] = polyCentroid(r.poly), b = polyBox(r.poly);
       // A small or narrow strip of circulation goes unnamed: the plan stays readable.
       if (planIsCirc(r) && (r.room ? Math.abs(polyArea(r.poly)) < 4 : Math.abs(polyArea(r.poly)) < 8 || Math.min(b.x1 - b.x0, b.y1 - b.y0) < 1.8)) continue;
@@ -6117,7 +6192,8 @@ function renderPlan() {
   $("planCreat").value = planCreativity;
   $("planCreatV").textContent = planCreativity + " %";
   $("planSatis").value = planSatisfaction; $("planSatisV").textContent = planSatisfaction + " %";
-  $("planLotC").checked = planLot;
+  $("planLotC").checked = planLot; $("planDetailC").checked = planDetail;
+  $("planDetailC").parentElement.style.display = doc.rooms.some((r) => r.unit) ? "" : "none";
   $("planLotC").parentElement.style.display = doc.site && doc.site.frontage && doc.site.depth ? "" : "none";
   const B = planBuild(); planLast = B;
   if (!B) { $("planBox").innerHTML = "<p class='hint' style='padding:20px'>Aucune pièce à placer.</p>"; $("planInfo").textContent = ""; return; }
@@ -6454,6 +6530,7 @@ $("bLink").onclick = () => setLinkMode(!linkMode);
 // Plan tab
 // Creativity is read when Autre variante draws a new shape, never live: moving it changes nothing yet.
 $("planCreat").addEventListener("input", () => { planCreativity = +$("planCreat").value; $("planCreatV").textContent = planCreativity + " %"; try { localStorage.setItem(STORE + ".creat", planCreativity); } catch (e) { /* nothing */ } });
+$("planDetailC").addEventListener("change", () => { planDetail = $("planDetailC").checked; try { localStorage.setItem(STORE + ".detail", planDetail ? "1" : "0"); } catch (e) { /* nothing */ } renderPlan(); });
 $("planLotC").addEventListener("change", () => { planLot = $("planLotC").checked; try { localStorage.setItem(STORE + ".lot", planLot ? "1" : "0"); } catch (e) { /* nothing */ } renderPlan(); });
 $("planFormS").innerHTML = Object.entries(PLAN_FORMS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
 $("planFormS").addEventListener("change", () => { planForm = $("planFormS").value; try { localStorage.setItem(STORE + ".form", planForm); } catch (e) { /* nothing */ } renderPlan(); });
@@ -6499,7 +6576,7 @@ window.addEventListener("resize", () => applyView());
 $("relation").addEventListener("change", () => setDefaultRel($("relation").value));
 try { const r = localStorage.getItem(STORE + ".rel"); if (RELATIONS[r]) $("relation").value = r; } catch (e) { /* nothing */ }
 try { curLevel = localStorage.getItem(STORE + ".level") || "*"; } catch (e) { /* nothing */ }
-try { const sv = localStorage.getItem(STORE + ".satis"); if (sv !== null) planSatisfaction = +sv || 0; planCreativity = +(localStorage.getItem(STORE + ".creat") || 0) || 0; planLot = localStorage.getItem(STORE + ".lot") !== "0"; if (PLAN_FORMS[localStorage.getItem(STORE + ".form")]) planForm = localStorage.getItem(STORE + ".form"); } catch (e) { /* nothing */ }
+try { const sv = localStorage.getItem(STORE + ".satis"); if (sv !== null) planSatisfaction = +sv || 0; planCreativity = +(localStorage.getItem(STORE + ".creat") || 0) || 0; planLot = localStorage.getItem(STORE + ".lot") !== "0"; planDetail = localStorage.getItem(STORE + ".detail") === "1"; if (PLAN_FORMS[localStorage.getItem(STORE + ".form")]) planForm = localStorage.getItem(STORE + ".form"); } catch (e) { /* nothing */ }
 window.programme = { get: exportDoc, set: (d) => load(d), problems: () => problems(), totals: () => totals() };
 if (window.chrome && window.chrome.webview) window.chrome.webview.addEventListener("message", (e) => { if (e.data && e.data.type === "load") load(e.data.programme); });
 
