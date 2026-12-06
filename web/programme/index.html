@@ -3441,7 +3441,7 @@ function zones() { return doc.zones && doc.zones.length ? doc.zones : typeZones(
 function zoneOf(r) { return zones().find((z) => z.id === r.zone); }
 function colorOf(r) { const z = zoneOf(r); return z && z.color ? z.color : "#adb5bd"; }
 function roomById(id) { return doc.rooms.find((r) => r.id === id); }
-function radius(r) { return Math.max(16, Math.sqrt((roomArea(r) * (r.count || 1)) / Math.PI) * PX_PER_M); }
+function radius(r) { if (r.isModel) return r.size || 170; return Math.max(16, Math.sqrt((roomArea(r) * (r.count || 1)) / Math.PI) * PX_PER_M); }
 // A circulation bubble (a passage, a common corridor) has no area of its own: the plan sizes it. Its
 // estimate is the share of its floor's gross minus net area (grossFactor, set by the type of building).
 function roomArea(r) { return r.circulation ? circEstimate(r) : r.area; }
@@ -3564,14 +3564,48 @@ function levels() { return doc.levels; }
 function levelById(id) { return doc.levels.find((l) => l.id === id); }
 function firstLevel() { return doc.levels[0] ? doc.levels[0].id : null; }
 function levelsOf(r) {
+  if (isModelItem(r)) return [];   // a model of dwelling is on no floor: it is shown on all of them
   const ids = doc.levels.map((l) => l.id);
   if (r.vertical) { const own = (r.levels || []).filter((i) => ids.includes(i)); return own.length ? own : ids; }
   return [r.level && ids.includes(r.level) ? r.level : firstLevel()];
 }
 function onLevel(r, lv) { return levelsOf(r).includes(lv); }
 function showAll() { return curLevel === "*" || doc.levels.length <= 1; }
-function isVisible(r) { return showAll() || onLevel(r, curLevel); }
-function visibleRooms() { return showAll() ? doc.rooms : doc.rooms.filter((r) => onLevel(r, curLevel)); }
+function isVisible(r) { return showAll() || onLevel(r, curLevel) || isModelItem(r); }
+function visibleRooms() { return showAll() ? doc.rooms : doc.rooms.filter((r) => onLevel(r, curLevel) || isModelItem(r)); }
+// ---------- models of dwelling ----------
+// A model of dwelling is a large bubble (isModel) holding the rooms of one dwelling (inModel: its id)
+// and their links, drawn in the same diagram. A dwelling of the building takes a model (r.model):
+// every dwelling of that model has the same rooms, in the same arrangement, on the plan. The model and
+// its rooms are on no floor and outside the areas of the building: they detail its dwellings.
+function isModelItem(r) { return !!(r && (r.isModel || r.inModel)); }
+function buildingRooms() { return doc.rooms.filter((r) => !isModelItem(r)); }
+function modelRooms(m) { return doc.rooms.filter((r) => r.inModel === m.id); }
+function modelUsers(m) { return doc.rooms.filter((r) => r.model === m.id); }
+function modelOf(u) { const m = u && u.model ? roomById(u.model) : null; return m && m.isModel ? m : null; }
+// The kind of a room of a dwelling, from its name: where the plan puts it.
+function suiteKind(r) {
+  const n = String(r.name);
+  return /cuisine|kitchen|cuisinette/i.test(n) ? "kitchen" : /bain|salle d'eau|toilette|wc|bath|powder/i.test(n) ? "bath" : /rangement|walk|garde-robe|placard|storage|closet|buanderie|laundry|lavage/i.test(n) ? "storage"
+    : /entr[ée]e|vestibule|hall|foyer/i.test(n) ? "entry" : /chambre|bedroom|dortoir/i.test(n) ? "bedroom" : "living";
+}
+function createModel(u) {
+  const rs = visibleRooms().filter((r) => !isModelItem(r));
+  const x = Math.max(0, ...rs.map((r) => r.layout.x + radius(r))) + 260, y = u.layout ? u.layout.y : 0;
+  const m = { id: uniqueId("modele " + u.name), name: "Modèle " + u.name, isModel: true, size: 175, area: 0, layout: { x, y } };
+  doc.rooms.push(m);
+  const list = suiteDefault(u), ids = [];
+  list.forEach((x0, i) => { const a = (i / list.length) * Math.PI * 2 - Math.PI / 2, r = { id: uniqueId(x0.name + " " + u.name), name: x0.name, area: x0.area, inModel: m.id, layout: { x: x + Math.cos(a) * 105, y: y + Math.sin(a) * 105 } };
+    if (u.zone) r.zone = u.zone; doc.rooms.push(r); ids.push([x0.kind, r.id]); });
+  const of = (k) => ids.filter((x) => x[0] === k).map((x) => x[1]), liv = of("living")[0], ent = of("entry")[0];
+  const link = (a, b, relation) => { if (a && b && a !== b) doc.links.push({ a, b, relation }); };
+  link(ent, liv, "required"); for (const k of of("kitchen")) link(k, liv, "required");
+  for (const b of of("bedroom")) link(b, liv, "required");
+  for (const b of of("bath")) link(b, ent || liv, "wanted");
+  for (const b of of("storage")) link(b, ent || liv, "wanted");
+  u.model = m.id;
+  return m;
+}
 // A level can stand for several identical floors (count), the typical floors of a tower.
 function floorsOf(id) { const l = levelById(id); return l && l.count > 1 ? l.count : 1; }
 function floorsServed(r) { return levelsOf(r).reduce((n, id) => n + floorsOf(id), 0); }
@@ -3643,7 +3677,7 @@ function normalize(d) {
   out.levels = Array.isArray(out.levels) ? out.levels : [];
   for (const r of out.rooms) {
     if (!r.id || !r.name) throw new Error("Chaque pièce a un id et un nom.");
-    if (r.circulation) r.area = 0; else r.area = num(r.area, 1);
+    if (r.circulation || r.isModel) r.area = 0; else r.area = num(r.area, 1);
     if (r.host && (typeof r.host !== "object" || Array.isArray(r.host))) delete r.host;
   }
   return out;
@@ -3651,6 +3685,7 @@ function normalize(d) {
 function problems() {
   const out = [], ids = new Set(), seen = new Map();
   for (const r of doc.rooms) {
+    if (r.isModel) { ids.add(r.id); if (!modelUsers(r).length) out.push({ text: `${r.name} : relié à aucun logement.` }); continue; }
     if (ids.has(r.id)) out.push({ bad: true, text: `Deux pièces ont l'id « ${r.id} ».` });
     ids.add(r.id);
     if (!r.circulation && !(r.area > 0)) out.push({ bad: true, text: `${r.name} : superficie manquante.` });
@@ -3674,7 +3709,7 @@ function problems() {
   }
   if (doc.levels.length > 1) for (const l of doc.links) {
     const A = roomById(l.a), B = roomById(l.b);
-    if (A && B && !A.vertical && !B.vertical && levelsOf(A)[0] !== levelsOf(B)[0]) out.push({ text: `${A.name} et ${B.name} sont à des étages différents : liez-les par un escalier ou un ascenseur.` });
+    if (A && B && !A.vertical && !B.vertical && !isModelItem(A) && !isModelItem(B) && levelsOf(A)[0] !== levelsOf(B)[0]) out.push({ text: `${A.name} et ${B.name} sont à des étages différents : liez-les par un escalier ou un ascenseur.` });
   }
   for (const lv of doc.levels.length ? doc.levels.map((l) => l.id) : [null]) {
     // Every room reached on its floor: the plan makes a door only where the diagram has a link.
@@ -3684,7 +3719,7 @@ function problems() {
     if (F.needed && !F.hub) out.push({ text: `${lv ? levelLabel(levelById(lv)) + " : " : ""}${F.need.length} pièces à desservir chacune (${F.need.slice(0, 3).map((r) => r.name).join(", ")}${F.need.length > 3 ? "…" : ""}), mais aucun passage ni corridor.` });
   }
   if (doc.levels.length > 1 && !doc.rooms.some((r) => r.vertical)) out.push({ text: "Plusieurs étages, mais aucun escalier ni ascenseur." });
-  if (doc.rooms.length && !doc.rooms.some((r) => r.isEntrance)) out.push({ text: "Aucune pièce n'est marquée comme entrée." });
+  if (buildingRooms().length && !buildingRooms().some((r) => r.isEntrance)) out.push({ text: "Aucune pièce n'est marquée comme entrée." });
   return out.concat(siteProblems());
 }
 function save() {
@@ -3842,7 +3877,8 @@ function cleanUp(P, byId, fixed) {
 }
 // After a bubble is moved by hand: the others make room around it, nothing else changes.
 function tidyAround(id) {
-  const rooms = visibleRooms().filter((r) => !hostedAt.has(r.id));
+  if (isModelItem(roomById(id))) return;   // a model and its rooms are placed by hand
+  const rooms = visibleRooms().filter((r) => !hostedAt.has(r.id) && !isModelItem(r));
   const P = rooms.map((r) => ({ r, x: r.layout.x, y: r.layout.y, rad: layoutRadius(r) }));
   const pos = P.map((p) => ({ x: p.x, y: p.y }));
   if (!linesOverBubbles(pos, rooms)) return;
@@ -3977,6 +4013,15 @@ function drawLink(g, l, i) {
 function drawRoom(g, r) {
   const R = radius(r), selected = sel && sel.type === "room" && sel.id === r.id, from = linkFrom === r.id, pos = at(r);
   const grp = el("g", { class: "room", "data-id": r.id, transform: `translate(${pos.x},${pos.y})` }, g);
+  if (r.isModel) {
+    // A model of dwelling: a large dashed bubble around its rooms, its name on top.
+    el("circle", { r: R, fill: "#7048e8", "fill-opacity": 0.06, stroke: selected || from ? "var(--sel)" : "#7048e8", "stroke-width": selected || from ? 4 : 2, "stroke-dasharray": "10 6" }, grp);
+    const rooms = modelRooms(r), n = modelUsers(r).length;
+    const t = el("text", { "text-anchor": "middle", "font-size": 14, "font-weight": 700, fill: "#5f3dc4", y: -R + 20 }, grp); t.textContent = r.name;
+    const u = el("text", { "text-anchor": "middle", "font-size": 11, fill: "#5f3dc4", y: -R + 35 }, grp);
+    u.textContent = `${rooms.length} pièces · ${fmt(rooms.reduce((a, x) => a + (x.area || 0) * (x.count || 1), 0))} m² · ${n ? n + " logement" + (n > 1 ? "s" : "") : "aucun logement relié"}`;
+    return;
+  }
   const strokeAttrs = { stroke: selected || from ? "var(--sel)" : "rgba(0,0,0,.25)", "stroke-width": selected || from ? 4 : 1 };
   if (hostedAt.has(r.id)) {
     // Set in a room or on a link: a small badge, as the symbols of the links.
@@ -4047,7 +4092,13 @@ function renderDiagram() {
   placeHosted();
   doc.links.forEach((l, i) => drawLink(L, l, i));
   const vis = visibleRooms();
-  for (const r of vis) if (!hostedAt.has(r.id)) drawRoom(R, r);
+  // The models first, under their rooms; a dwelling joined to its model by a dotted violet line.
+  for (const r of vis) if (r.model && roomById(r.model) && isVisible(roomById(r.model))) {
+    const p = edgePoints(roomById(r.model), r);
+    el("line", { x1: p.x1, y1: p.y1, x2: p.x2, y2: p.y2, stroke: "#7048e8", "stroke-width": 2, "stroke-dasharray": "2 5", "stroke-linecap": "round" }, L);
+  }
+  for (const r of vis) if (r.isModel) drawRoom(R, r);
+  for (const r of vis) if (!hostedAt.has(r.id) && !r.isModel) drawRoom(R, r);
   for (const r of vis) if (hostedAt.has(r.id)) drawRoom(R, r);
   drawCompass();
   renderLevelBar();
@@ -4064,7 +4115,7 @@ function renderDiagram() {
   const t = totals();
   $("status").textContent = linkMode
     ? (linkFrom ? `Lien ${RELATIONS[$("relation").value].name.toLowerCase()} depuis ${roomById(linkFrom)?.name} : toucher ou glisser vers l'autre pièce` : "Mode lien : cliquer une 1re pièce")
-    : (showAll() ? "" : `${levelById(curLevel)?.name} · ${visibleRooms().length} pièces · `) + `${doc.rooms.length} pièces en tout · ${fmt(t.net)} m² nets · ${fmt(t.gross)} m² bruts`;
+    : (showAll() ? "" : `${levelById(curLevel)?.name} · ${visibleRooms().length} pièces · `) + `${buildingRooms().length} pièces en tout · ${fmt(t.net)} m² nets · ${fmt(t.gross)} m² bruts`;
 }
 
 // ---------- adjacency matrix ----------
@@ -4099,16 +4150,17 @@ $("matrix").addEventListener("click", (e) => {
 function totals() {
   let net = 0, ext = 0;
   let units = 0;
-  for (const r of doc.rooms) { const a = areaOf(r); if (r.exterior) ext += a; else net += a; units += unitsOf(r); }
+  for (const r of buildingRooms()) { const a = areaOf(r); if (r.exterior) ext += a; else net += a; units += unitsOf(r); }
   const f = doc.project.grossFactor || 1;
   return { net, ext, gross: net * f, f, units };
 }
 function renderAreas() {
   const t = totals();
   let h = '<tr><th>Pièce</th><th class="n">Nombre</th><th class="n">m² chacune</th><th class="n">m²</th></tr>';
-  const groups = [...zones().map((z) => ({ z, rooms: doc.rooms.filter((r) => r.zone === z.id) })),
-    { z: { name: "Sans zone", color: "#adb5bd" }, rooms: doc.rooms.filter((r) => !zoneOf(r) && !r.circulation) },
-    { z: { name: "Circulation (plan)", color: "#e9ecef" }, rooms: doc.rooms.filter((r) => !zoneOf(r) && r.circulation) }];
+  const B = buildingRooms();
+  const groups = [...zones().map((z) => ({ z, rooms: B.filter((r) => r.zone === z.id) })),
+    { z: { name: "Sans zone", color: "#adb5bd" }, rooms: B.filter((r) => !zoneOf(r) && !r.circulation) },
+    { z: { name: "Circulation (plan)", color: "#e9ecef" }, rooms: B.filter((r) => !zoneOf(r) && r.circulation) }];
   for (const g of groups) {
     if (!g.rooms.length) continue;
     const sum = g.rooms.reduce((s, r) => s + areaOf(r), 0);
@@ -4186,7 +4238,7 @@ function renderWin() {
   const r = win && win.type === "room" ? roomById(win.id) : null, l = win && win.type === "link" ? doc.links[win.i] : null;
   if (!r && !l) { win = null; w.classList.remove("open"); return; }
   w.classList.add("open");
-  if (r) { $("winTitle").textContent = r.name; $("winDot").style.background = colorOf(r); roomPanel(b, r); }
+  if (r) { $("winTitle").textContent = r.name; $("winDot").style.background = r.isModel ? "#7048e8" : colorOf(r); if (r.isModel) modelPanel(b, r); else roomPanel(b, r); }
   else { const A = roomById(l.a), B = roomById(l.b); $("winTitle").textContent = `${A?.name || l.a} ↔ ${B?.name || l.b}`; $("winDot").style.background = "transparent"; linkPanel(b, l); }
   placeWin();
 }
@@ -4489,12 +4541,12 @@ function roomPanel(s, r) {
     <div><label>Max (m²)</label><input data-k="areaMax" type="number" step="0.5" value="${esc(r.areaMax ?? "")}"></div>
     <div><label>Largeur min. (m)</label><input data-k="minWidth" type="number" step="0.1" value="${esc(r.minWidth ?? "")}" placeholder="${nm ? esc(fmt(nm.minWidth)) : ""}"></div></div>${normHint}`}
     <label>Zone</label><select data-k="zone"><option value="">—</option>${zones().map((z) => `<option value="${esc(z.id)}"${z.id === r.zone ? " selected" : ""}>${esc(z.name)}</option>`).join("")}</select>
-    ${r.vertical ? "" : `<label>Étage</label><select data-k="level"><option value="">—</option>${lv.map((l) => `<option value="${esc(l.id)}"${l.id === r.level ? " selected" : ""}>${esc(l.name)}</option>`).join("")}</select>`}
+    ${r.inModel ? `<p class="hint">Pièce de ${esc(roomById(r.inModel)?.name || "")} : sur aucun étage, elle détaille les logements de ce modèle.</p>` : ""}${r.vertical || r.inModel ? "" : `<label>Étage</label><select data-k="level"><option value="">—</option>${lv.map((l) => `<option value="${esc(l.id)}"${l.id === r.level ? " selected" : ""}>${esc(l.name)}</option>`).join("")}</select>`}
     ${r.vertical || r.circulation ? "" : `<label>Orientation voulue</label><div class="row">${Object.entries(DIRS).map(([k, n]) => `<label style="margin:0;color:var(--ink)"><input type="checkbox" data-o="${k}" style="width:auto"${(r.orientation || []).includes(k) ? " checked" : ""}> ${n}</label>`).join("")}</div>
     <div class="row" style="margin-top:6px"><label style="margin:0;color:var(--ink)"><input type="checkbox" data-b="isEntrance" style="width:auto"${r.isEntrance ? " checked" : ""}> Entrée</label>
     <label style="margin:0;color:var(--ink)" title="Extérieur, garage ou stationnement : hors superficie brute"><input type="checkbox" data-b="exterior" style="width:auto"${r.exterior ? " checked" : ""}> Hors brut</label>
     ${projectType().units || r.unit ? `<label style="margin:0;color:var(--ink)" title="Compté dans le nombre de logements"><input type="checkbox" data-b="unit" style="width:auto"${r.unit ? " checked" : ""}> Logement</label>` : ""}</div>`}
-    ${r.unit ? suitePanelHtml(r) : ""}
+    ${r.unit ? unitModelHtml(r) : ""}
     <label>Exigences et options</label>
     <div id="reqs">${(r.requirements || []).map((q, i) => `<div class="req"><input data-q="${i}" data-f="text" value="${esc(q.text)}">
       <select data-q="${i}" data-f="priority">${opt(PRIOS, q.priority || "wanted")}</select><button data-qdel="${i}" title="Retirer">×</button>
@@ -4527,24 +4579,37 @@ function roomPanel(s, r) {
   s.querySelectorAll("[data-b]").forEach((i) => i.addEventListener("change", () => { if (i.checked) r[i.dataset.b] = true; else delete r[i.dataset.b]; changed(false); }));
   s.querySelectorAll("[data-q]").forEach((i) => i.addEventListener("change", () => { r.requirements[+i.dataset.q][i.dataset.f] = i.value; changed(false); }));
   s.querySelectorAll("[data-qdel]").forEach((b) => b.addEventListener("click", () => { r.requirements.splice(+b.dataset.qdel, 1); if (!r.requirements.length) delete r.requirements; changed(); }));
-  if (r.unit) bindSuitePanel(s, r);
+  if (r.unit) bindUnitModel(s, r);
   $("addReq").onclick = () => { (r.requirements = r.requirements || []).push({ category: "other", text: "", priority: "wanted" }); changed(); s.querySelector("#reqs .req:last-child input")?.focus(); };
 }
-// The rooms of a dwelling, in its window: proposed from its type until changed, then its own.
-function suitePanelHtml(r) {
-  const list = suiteOf(r), tot = list.reduce((a, x) => a + (x.area || 0), 0);
-  return `<label>Pièces du logement${r.suite ? "" : " (proposées selon le type)"}</label>
-    <div id="suite">${list.map((x, i) => `<div class="req" style="grid-template-columns:1fr 70px 110px auto"><input data-su="${i}" data-f="name" value="${esc(x.name)}"><input data-su="${i}" data-f="area" type="number" min="0.5" step="0.5" value="${esc(x.area)}">
-      <select data-su="${i}" data-f="kind">${Object.entries(SUITE_KINDS).map(([k, n]) => `<option value="${k}"${k === x.kind ? " selected" : ""}>${n}</option>`).join("")}</select><button data-sudel="${i}" title="Retirer">×</button></div>`).join("")}</div>
-    <p class="hint">Total ${fmt(tot)} m² sur ${fmt(r.area)} m²${Math.abs(tot - r.area) > 0.5 ? " : le plan les ajuste à la superficie du logement" : ""}. Cocher <b>Vue détaillée</b> dans le plan pour les voir.</p>
-    <div class="row"><button id="suiteAdd">+ Pièce du logement</button>${r.suite ? `<button id="suiteReset">Proposer selon le type</button>` : ""}</div>`;
+// The model of a dwelling, in its window: picked from the models of the diagram, or made from its type.
+function unitModelHtml(r) {
+  const ms = doc.rooms.filter((x) => x.isModel);
+  return `<label>Modèle de logement</label><select id="unitModel"><option value="">— aucun (le plan montre la suite)</option>${ms.map((m) => `<option value="${esc(m.id)}"${m.id === r.model ? " selected" : ""}>${esc(m.name)}</option>`).join("")}</select>
+    <p class="hint">Ou appui long sur un modèle, puis glisser jusqu'au logement.</p>${r.model ? "" : `<button id="unitModelNew">Créer un modèle selon le type</button>`}`;
 }
-function bindSuitePanel(s, r) {
-  const own = () => (r.suite = r.suite && r.suite.length ? r.suite : suiteDefault(r).map((x) => ({ ...x })));
-  s.querySelectorAll("[data-su]").forEach((i) => i.addEventListener("change", () => { const x = own()[+i.dataset.su]; x[i.dataset.f] = i.type === "number" ? Math.max(0.5, num(i.value, x.area)) : i.value; changed(); }));
-  s.querySelectorAll("[data-sudel]").forEach((b) => (b.onclick = () => { own().splice(+b.dataset.sudel, 1); if (!r.suite.length) delete r.suite; changed(); }));
-  $("suiteAdd").onclick = () => { own().push({ name: "Pièce", kind: "storage", area: 4 }); changed(); };
-  if ($("suiteReset")) $("suiteReset").onclick = () => { delete r.suite; changed(); };
+function bindUnitModel(s, r) {
+  $("unitModel").onchange = () => { if ($("unitModel").value) r.model = $("unitModel").value; else delete r.model; changed(); };
+  if ($("unitModelNew")) $("unitModelNew").onclick = () => { const m = createModel(r); changed(); toast(`${m.name} créé, à droite du diagramme`); };
+}
+// A model of dwelling, in its window: its name, its rooms, the dwellings it applies to.
+function modelPanel(s, m) {
+  const rooms = modelRooms(m), users = modelUsers(m), tot = rooms.reduce((a, x) => a + (x.area || 0) * (x.count || 1), 0);
+  s.innerHTML = `<label>Nom</label><input data-k="name" value="${esc(m.name)}">
+    <label>Pièces (${rooms.length})</label><p class="hint">${rooms.map((x) => `${esc(x.name)} ${fmt(x.area)} m²`).join(" · ") || "Aucune."} Total ${fmt(tot)} m².</p>
+    <p class="hint">Glisser une pièce dans la bulle pour l'ajouter, hors de la bulle pour la retirer ; ses liens se tracent comme les autres. Le plan ajuste les pièces à la superficie de chaque logement et les dispose de la même façon dans tous.</p>
+    <button id="modelAdd">+ Pièce dans le modèle</button>
+    <label>Logements reliés (${users.length})</label><p class="hint">${users.map((u) => esc(u.name) + (u.count > 1 ? " ×" + u.count : "") + ` (${fmt(u.area)} m²)`).join(" · ") || "Aucun : appui long sur le modèle, puis glisser jusqu'à un logement."}</p>
+    <label>Taille de la bulle</label><input data-k="size" type="range" min="100" max="500" step="10" value="${esc(m.size || 170)}">`;
+  s.querySelector('[data-k="name"]').addEventListener("change", (e) => { m.name = e.target.value || m.name; changed(false); });
+  s.querySelector('[data-k="size"]').addEventListener("input", (e) => { m.size = +e.target.value; renderDiagram(); });
+  s.querySelector('[data-k="size"]').addEventListener("change", () => save());
+  $("modelAdd").onclick = () => {
+    const a = Math.random() * Math.PI * 2, R = (m.size || 170) * 0.55;
+    const r = { id: uniqueId("piece"), name: "Nouvelle pièce", area: 8, inModel: m.id, layout: { x: m.layout.x + Math.cos(a) * R, y: m.layout.y + Math.sin(a) * R } };
+    const u = modelUsers(m)[0]; if (u && u.zone) r.zone = u.zone;
+    doc.rooms.push(r); win = { type: "room", id: r.id }; sel = { type: "room", id: r.id }; changed();
+  };
 }
 // Takes the stairs and elevators out of the rooms or links that are gone.
 function dropHost(gone) {
@@ -6017,8 +6082,7 @@ function planDoorLines(d) {
 // ---------- plan: drawing and export ----------
 function planColor(r) { return r.room && !r.room.circulation ? colorOf(r.room) : "#dee2e6"; }
 // ---------- dwellings in detail ----------
-// The rooms of a dwelling (r.suite: name, area, kind), or, until they are given, the rooms its type
-// usually holds (3½: one bedroom, 4½: two, 5½: three; a studio: one room), sized to its area.
+// The rooms a new model of dwelling starts with: those its type usually holds (3½: one bedroom, 4½: two, 5½: three; a studio: one room), sized to its area.
 const SUITE_KINDS = { living: "Séjour", kitchen: "Cuisine", bedroom: "Chambre", bath: "Salle de bain", storage: "Rangement", entry: "Entrée" };
 function suiteDefault(r) {
   const m = String(r.name).match(/(\d+)\s*(?:½|1\/2|\.5)/), studio = /studio|1½/i.test(r.name);
@@ -6028,7 +6092,6 @@ function suiteDefault(r) {
   const w = list.reduce((a, x) => a + x[2], 0), A = r.area || w;
   return list.map(([name, kind, a]) => ({ name, kind, area: Math.round((a * A) / w * 2) / 2 }));
 }
-function suiteOf(r) { return r.suite && r.suite.length ? r.suite : suiteDefault(r); }
 // The cell of a dwelling cut into its rooms: from the wall of its door (on the corridor, the
 // stair or the hall), a band of the entrance, the kitchen, the bathroom and the storage; behind it,
 // along the facade, the living room and the bedrooms, which need windows. The kitchen opens on the
@@ -6036,7 +6099,9 @@ function suiteOf(r) { return r.suite && r.suite.length ? r.suite : suiteDefault(
 function planDetailCells(P) {
   const out = [];
   for (const c of P.cells) {
-    if (!c.room || !c.room.unit || c.ext || c.shaft || c.outdoor || c.poly.length !== 4) { out.push(c); continue; }
+    const model = c.room && c.room.unit ? modelOf(c.room) : null;
+    const mrooms = model ? modelRooms(model).filter((x) => !x.circulation && !x.vertical && !x.exterior) : [];
+    if (!mrooms.length || c.ext || c.shaft || c.outdoor || c.poly.length !== 4) { out.push(c); continue; }
     // The wall of its door: shared with a circulation, a stair or a room of another kind.
     const others = P.cells.filter((o) => o !== c && !o.court && !o.outdoor && o.room !== c.room);
     let e = 0, best = -1;
@@ -6047,7 +6112,7 @@ function planDetailCells(P) {
     }
     const A = c.poly[e], B = c.poly[(e + 1) % 4], C = c.poly[(e + 2) % 4], D = c.poly[(e + 3) % 4];
     const at = (u, v) => [(1 - v) * ((1 - u) * A[0] + u * B[0]) + v * ((1 - u) * D[0] + u * C[0]), (1 - v) * ((1 - u) * A[1] + u * B[1]) + v * ((1 - u) * D[1] + u * C[1])];
-    const rooms = suiteOf(c.room), wet = rooms.filter((x) => /kitchen|bath|storage|entry/.test(x.kind)), dry = rooms.filter((x) => !wet.includes(x));
+    const rooms = mrooms.flatMap((x) => Array.from({ length: x.count || 1 }, () => ({ name: x.name, area: x.area, kind: suiteKind(x) }))), wet = rooms.filter((x) => /kitchen|bath|storage|entry/.test(x.kind)), dry = rooms.filter((x) => !wet.includes(x));
     const order = (l) => [...l].sort((x, y) => ["kitchen", "living", "entry", "bath", "storage", "bedroom"].indexOf(x.kind) - ["kitchen", "living", "entry", "bath", "storage", "bedroom"].indexOf(y.kind));
     const tot = rooms.reduce((a, x) => a + x.area, 0) || 1, vb = dry.length && wet.length ? wet.reduce((a, x) => a + x.area, 0) / tot : wet.length ? 1 : 0;
     out.push({ ...c, outline: true });
@@ -6193,7 +6258,7 @@ function renderPlan() {
   $("planCreatV").textContent = planCreativity + " %";
   $("planSatis").value = planSatisfaction; $("planSatisV").textContent = planSatisfaction + " %";
   $("planLotC").checked = planLot; $("planDetailC").checked = planDetail;
-  $("planDetailC").parentElement.style.display = doc.rooms.some((r) => r.unit) ? "" : "none";
+  $("planDetailC").parentElement.style.display = doc.rooms.some((r) => r.unit && modelOf(r)) ? "" : "none";
   $("planLotC").parentElement.style.display = doc.site && doc.site.frontage && doc.site.depth ? "" : "none";
   const B = planBuild(); planLast = B;
   if (!B) { $("planBox").innerHTML = "<p class='hint' style='padding:20px'>Aucune pièce à placer.</p>"; $("planInfo").textContent = ""; return; }
@@ -6257,6 +6322,14 @@ function addRoom(x, y) {
 }
 function connect(a, b) {
   if (a === b) return;
+  // A model drawn to a dwelling (or back) applies the model to it, or takes it off.
+  const A = roomById(a), B = roomById(b), m = A && A.isModel ? A : B && B.isModel ? B : null, u = m === A ? B : A;
+  if (m) {
+    if (linkOnce) { linkOnce = false; linkMode = false; linkFrom = null; $("bLink").classList.remove("on"); }
+    if (!u || !u.unit || isModelItem(u)) { toast("Un modèle se relie à un logement (case Logement cochée)."); renderDiagram(); return; }
+    if (u.model === m.id) delete u.model; else u.model = m.id;
+    sel = { type: "room", id: u.id }; changed(); return;
+  }
   const rel = $("relation").value, k = linkBetween(a, b);
   if (k >= 0) { doc.links[k].relation = rel; sel = { type: "link", i: k }; }
   else { doc.links.push({ a, b, relation: rel }); sel = { type: "link", i: doc.links.length - 1 }; }
@@ -6270,6 +6343,8 @@ function deleteSelection() {
   if (sel.type === "room") { const id = sel.id, gone = roomById(id);
     // A circulation the user deletes stays deleted: the rule leaves its floor alone.
     if (gone && gone.circulation) doc.project.circulationOff = [...new Set([...(doc.project.circulationOff || []), ...levelsOf(gone).filter(Boolean)])];
+    if (gone && gone.isModel) { const ids = new Set(modelRooms(gone).map((r) => r.id)); for (const u of modelUsers(gone)) delete u.model; doc.rooms = doc.rooms.filter((r) => !ids.has(r.id)); doc.links = doc.links.filter((l) => !ids.has(l.a) && !ids.has(l.b)); }
+    for (const u of doc.rooms) if (u.model === id) delete u.model;
     what = `${roomById(id)?.name || id} supprimée`; doc.rooms = doc.rooms.filter((r) => r.id !== id); doc.links = doc.links.filter((l) => l.a !== id && l.b !== id); dropHost((h) => h === id || (Array.isArray(h) && h.includes(id))); }
   else { what = "Lien supprimé"; doc.links.splice(sel.i, 1); }
   if (win && ((win.type === "room" && sel.type === "room" && win.id === sel.id) || win.type === "link")) win = null;
@@ -6325,10 +6400,12 @@ function download(name, text, type = "application/json") {
     const w = toWorld(e), margin = (e.pointerType === "mouse" ? 12 : 24) / view.k;
     let best = null, bestD = Infinity;
     for (const r of visibleRooms()) {
-      if (r.id === except) continue;
+      if (r.id === except || r.isModel) continue;
       const p = at(r), d = Math.hypot(w.x - p.x, w.y - p.y) - dispRadius(r);
       if (d <= margin && d < bestD) { best = r.id; bestD = d; }
     }
+    // A model only where no room of it (nor any other) is under the pointer.
+    if (!best) for (const r of visibleRooms()) if (r.isModel && r.id !== except && Math.hypot(w.x - r.layout.x, w.y - r.layout.y) <= radius(r) + margin) return r.id;
     return best;
   };
   // Where a stair or an elevator being moved would go: the room under the pointer, or a link near it.
@@ -6433,7 +6510,9 @@ function download(name, text, type = "application/json") {
     } else if (drag.type === "room") {
       if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < SLOP) return;
       stopHold();
-      const w = toWorld(e); drag.r.layout = { x: w.x - drag.dx, y: w.y - drag.dy }; drag.moved = true;
+      const w = toWorld(e), old = drag.r.layout; drag.r.layout = { x: w.x - drag.dx, y: w.y - drag.dy }; drag.moved = true;
+      // A model carries its rooms.
+      if (drag.r.isModel) for (const m of modelRooms(drag.r)) m.layout = { x: m.layout.x + drag.r.layout.x - old.x, y: m.layout.y + drag.r.layout.y - old.y };
       if (drag.r.vertical && viewLevel()) { dragVert = drag.r.id; const t = dropTarget(e, drag.r); $("status").textContent = t ? `Déposer ${drag.r.name} ${t.label}` : ""; }
       renderDiagram();
     } else {
@@ -6463,6 +6542,13 @@ function download(name, text, type = "application/json") {
       if (t) { r.host = { ...(r.host || {}), [lv]: t.host }; r.layout = drag.orig; }
       else if (r.host && r.host[lv]) { delete r.host[lv]; if (!Object.keys(r.host).length) delete r.host; }
       drag = null; changed(); return;
+    }
+    if (drag.type === "room" && drag.moved && !drag.r.isModel && !drag.r.vertical && !drag.r.unit) {
+      // A room dropped in a model becomes one of its rooms; a room of a model dropped outside it
+      // comes back to the building, on the floor shown.
+      const r = drag.r, m = visibleRooms().find((x) => x.isModel && Math.hypot(r.layout.x - x.layout.x, r.layout.y - x.layout.y) < radius(x));
+      if (m && r.inModel !== m.id) { r.inModel = m.id; delete r.level; m.size = Math.max(m.size || 170, Math.hypot(r.layout.x - m.layout.x, r.layout.y - m.layout.y) + radius(r) + 12); drag = null; changed(); toast(`${r.name} ajoutée à ${m.name}`); return; }
+      if (!m && r.inModel) { delete r.inModel; if (doc.levels.length) r.level = curLevel !== "*" && levelById(curLevel) ? curLevel : firstLevel(); drag = null; changed(); toast(`${r.name} retirée du modèle`); return; }
     }
     if (drag.type === "room" && drag.moved) { tidyAround(drag.r.id); renderDiagram(); save(); }
     if (drag.type === "room" && !drag.moved && e.type === "pointerup") {
@@ -6539,7 +6625,7 @@ $("planSatis").addEventListener("input", () => { planSatisfaction = +$("planSati
 $("planSave").onclick = () => savePlan();
 $("planSvgB").onclick = () => planExport("svg");
 $("planDxfB").onclick = () => planExport("dxf");
-$("bArrange").onclick = () => { arrange(false, visibleRooms()); renderDiagram(); fitView(); save(); };
+$("bArrange").onclick = () => { arrange(false, visibleRooms().filter((r) => !isModelItem(r))); renderDiagram(); fitView(); save(); };
 $("bFit").onclick = () => fitView();
 $("toastUndo").onclick = () => undoLast();
 // Menus Fichier and + Piece, under their button.
