@@ -59,6 +59,7 @@ body:not(.on-diagram) #tools { display: none; }
 #winHead { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; border-bottom: 1px solid var(--line); cursor: move; touch-action: none; user-select: none; }
 #winTitle { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #winHead .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+#winDel { color: var(--danger); padding: 4px 9px; flex: none; }
 #winX { width: 32px; height: 32px; padding: 0; border-radius: 16px; flex: none; }
 #winBody { overflow: auto; padding: 4px 12px 12px; }
 #fileMenu { position: fixed; z-index: 20; display: none; min-width: 180px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.22); padding: 4px; }
@@ -96,19 +97,10 @@ table { border-collapse: collapse; }
 .problems .bad { color: var(--danger); }
 dialog { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; width: min(760px, 92vw); }
 dialog textarea { height: 50vh; font-family: Consolas, monospace; font-size: 12px; }
-#menu { position: fixed; z-index: 20; display: none; min-width: 210px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 28px rgba(0,0,0,.22); padding: 6px; }
-#menu.open { display: block; }
-#menu .t { font-weight: 600; padding: 6px 10px 4px; }
 .relpick { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; }
 .relpick button { display: flex; align-items: center; gap: 6px; padding: 8px; font-size: 12px; min-height: 40px; }
 .relpick button.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .relpick button.on svg { color: var(--ink); }
-#menu .rels { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; padding: 4px 6px 6px; }
-#menu .rels button { display: flex; align-items: center; gap: 6px; padding: 8px; font-size: 12px; min-height: 40px; }
-#menu .rels svg { flex: none; }
-#menu .item { display: block; width: 100%; text-align: left; border: none; background: none; padding: 10px; border-radius: 8px; min-height: 44px; font-size: 14px; }
-#menu .item:hover { background: var(--bg); }
-#menu .sub { color: var(--muted); font-size: 12px; padding: 4px 10px 0; }
 #toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 30; display: none; background: var(--ink); color: var(--panel); border-radius: 10px; padding: 8px 8px 8px 14px; align-items: center; gap: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
 #toast.open { display: flex; }
 #toast button { background: none; border: none; color: var(--accent); font-weight: 600; }
@@ -132,7 +124,7 @@ dialog textarea { height: 50vh; font-family: Consolas, monospace; font-size: 12p
   #win { width: min(360px, calc(100vw - 16px)); max-height: 70vh; }
 }
 @media print {
-  header, #win, #menu, #fileMenu, #toast, #legend, #status, .noprint { display: none !important; }
+  header, #win, #fileMenu, #toast, #legend, #status, .noprint { display: none !important; }
   main { display: block; }
   .view { position: static; display: none !important; overflow: visible; }
   .view.active { display: block !important; }
@@ -188,7 +180,6 @@ dialog textarea { height: 50vh; font-family: Consolas, monospace; font-size: 12p
     </div>
   </main>
 </div>
-<div id="menu" role="menu"></div>
 <div id="fileMenu" role="menu">
   <button id="bNew" role="menuitem">Nouveau</button>
   <button id="bExample" role="menuitem">Exemple</button>
@@ -196,7 +187,7 @@ dialog textarea { height: 50vh; font-family: Consolas, monospace; font-size: 12p
   <button id="bExport" role="menuitem">Enregistrer</button>
   <button id="bJson" role="menuitem">JSON</button>
 </div>
-<div id="win" role="dialog"><div id="winHead"><span class="dot" id="winDot"></span><span id="winTitle"></span><button id="winX" title="Fermer">✕</button></div><div id="winBody" class="panel"></div></div>
+<div id="win" role="dialog"><div id="winHead"><span class="dot" id="winDot"></span><span id="winTitle"></span><button id="winDel" title="Supprimer">Supprimer</button><button id="winX" title="Fermer">✕</button></div><div id="winBody" class="panel"></div></div>
 <div id="toast"><span id="toastText"></span><button id="toastUndo">Annuler</button></div>
 <dialog id="jsonDlg">
   <h2 style="margin-top:0;font-size:14px">Programme (JSON)</h2>
@@ -696,6 +687,7 @@ function placeWin() {
   h.addEventListener("pointerup", () => (d = null));
   h.addEventListener("pointercancel", () => (d = null));
   $("winX").onclick = () => { closeWin(); sel = null; render(); };
+  $("winDel").onclick = () => { if (!win) return; sel = win.type === "room" ? { type: "room", id: win.id } : { type: "link", i: win.i }; deleteSelection(); };
   window.addEventListener("resize", () => { if (win) placeWin(); });
 })();
 function renderProblems() {
@@ -717,7 +709,7 @@ function projectPanel(s) {
     <h2>Vérification</h2>
     <div id="problemsBox"></div>
     <h2>Utilisation</h2>
-    <p class="hint">Double-clic (ou double appui) sur le fond : nouvelle pièce. Glisser une pièce : la déplacer. <b>Appui long</b> sur une pièce : tirer un lien jusqu'à une autre, du dernier type utilisé ; toucher le lien ensuite pour changer son type. <b>Double-clic</b> (double appui) ou <b>clic droit</b> sur une pièce : son menu (détails, lier, supprimer). Glisser le fond : déplacer la vue ; molette ou deux doigts : zoom. Suppr : effacer.</p>`;
+    <p class="hint">Double-clic (ou double appui) sur le fond : nouvelle pièce. Glisser une pièce : la déplacer. <b>Appui long</b> sur une pièce : tirer un lien jusqu'à une autre, du dernier type utilisé ; toucher le lien ensuite pour changer son type. <b>Double-clic</b> (double appui) ou <b>clic droit</b> sur une pièce : sa fenêtre de détails, avec Supprimer. Glisser le fond : déplacer la vue ; molette ou deux doigts : zoom. Suppr : effacer.</p>`;
   renderProblems();
   s.querySelectorAll("[data-p]").forEach((i) => i.addEventListener("change", () => {
     const k = i.dataset.p;
@@ -749,7 +741,7 @@ function roomPanel(s, r) {
     <button id="addReq">+ Exigence</button>
     <label>Notes</label><textarea data-k="notes" rows="3">${esc(r.notes ?? "")}</textarea>
     <label>Identifiant</label><input data-k="id" value="${esc(r.id)}">
-    <div class="row" style="margin-top:12px"><button id="del" class="danger">Supprimer la pièce</button></div>`;
+`;
   s.querySelectorAll("[data-k]").forEach((i) => i.addEventListener("change", () => {
     const k = i.dataset.k;
     if (k === "id") { renameRoom(r, i.value); return; }
@@ -766,7 +758,6 @@ function roomPanel(s, r) {
   s.querySelectorAll("[data-q]").forEach((i) => i.addEventListener("change", () => { r.requirements[+i.dataset.q][i.dataset.f] = i.value; changed(false); }));
   s.querySelectorAll("[data-qdel]").forEach((b) => b.addEventListener("click", () => { r.requirements.splice(+b.dataset.qdel, 1); if (!r.requirements.length) delete r.requirements; changed(); }));
   $("addReq").onclick = () => { (r.requirements = r.requirements || []).push({ category: "other", text: "", priority: "wanted" }); changed(); s.querySelector("#reqs .req:last-child input")?.focus(); };
-  $("del").onclick = () => { sel = { type: "room", id: r.id }; deleteSelection(); };
 }
 function renameRoom(r, value) {
   const id = uniqueId(value, r), old = r.id;
@@ -779,14 +770,13 @@ function linkPanel(s, l) {
     <div class="relpick">${Object.entries(RELATIONS).map(([k, v]) => `<button data-rel="${k}" class="${k === l.relation ? "on" : ""}"><svg width="28" height="14">${relIcon(k)}</svg>${esc(v.name)}</button>`).join("")}</div>
     <label>Nature</label><select data-l="kind">${opt(KINDS, l.kind || "any")}</select>
     <label>Note</label><input data-l="note" value="${esc(l.note ?? "")}">
-    <div class="row" style="margin-top:12px"><button id="del" class="danger">Supprimer le lien</button></div>`;
+`;
   s.querySelectorAll("[data-l]").forEach((i) => i.addEventListener("change", () => {
     const k = i.dataset.l;
     if (i.value && !(k === "kind" && i.value === "any")) l[k] = i.value; else delete l[k];
     changed();
   }));
   s.querySelectorAll("[data-rel]").forEach((b) => (b.onclick = () => { l.relation = b.dataset.rel; setDefaultRel(l.relation); changed(); }));
-  $("del").onclick = () => { sel = { type: "link", i: doc.links.indexOf(l) }; deleteSelection(); };
 }
 
 // ---------- actions ----------
@@ -849,26 +839,8 @@ function startLink(id, rel) {
   linkMode = true; linkOnce = true; linkFrom = id; sel = null;
   $("bLink").classList.add("on"); render();
 }
-// Menu d'une piece : appui long au doigt, clic droit a la souris.
-function openMenu(id, x, y) {
-  const r = roomById(id); if (!r) return;
-  sel = { type: "room", id }; render();
-  const m = $("menu");
-  m.innerHTML = `<div class="t">${esc(r.name)}</div>
-    <button class="item" data-act="details" role="menuitem">Détails</button>
-    <button class="item" data-act="link" role="menuitem">Lier à une autre pièce</button>
-    <button class="item" data-act="delete" role="menuitem" style="color:var(--danger)">Supprimer</button>`;
-  m.classList.add("open");
-  const W = window.innerWidth, H = window.innerHeight, w = m.offsetWidth, h = m.offsetHeight;
-  m.style.left = Math.max(8, Math.min(x + 6, W - w - 8)) + "px";
-  m.style.top = Math.max(8, Math.min(y + 6, H - h - 8)) + "px";
-  m.querySelector('[data-act="link"]').onclick = () => { closeMenu(); startLink(id, $("relation").value); };
-  m.querySelector('[data-act="details"]').onclick = () => { closeMenu(); openWin({ type: "room", id }); };
-  m.querySelector('[data-act="delete"]').onclick = () => { closeMenu(); sel = { type: "room", id }; deleteSelection(); };
-  m.querySelector("button").focus();
-}
-function closeMenu() { $("menu").classList.remove("open"); }
-document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#menu")) closeMenu(); }, true);
+// Double-clic, double appui ou clic droit sur une piece : sa fenetre de details.
+function openDetails(id) { if (roomById(id)) openWin({ type: "room", id }); }
 function showView(id) {
   current = id;
   document.body.classList.toggle("on-diagram", id === "diagram");
@@ -917,7 +889,7 @@ function download(name, text) {
   svg.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     const id = roomAt(e);   // la cible peut etre le dessin entier (pointeur capture)
-    if (id && e.pointerType !== "touch") { stopHold(); drag = null; openMenu(id, e.clientX, e.clientY); }
+    if (id && e.pointerType !== "touch") { stopHold(); drag = null; openDetails(id); }
   });
   svg.addEventListener("pointerdown", (e) => {
     svg.setPointerCapture(e.pointerId);
@@ -998,7 +970,7 @@ function download(name, text) {
     if (drag.type === "room" && !drag.moved && e.type === "pointerup") {
       // Double-clic ou double appui sur une bulle : son menu.
       const now = Date.now(), id = drag.r.id;
-      if (lastRoomTap && lastRoomTap.id === id && now - lastRoomTap.t < 350) { lastRoomTap = null; drag = null; openMenu(id, e.clientX, e.clientY); return; }
+      if (lastRoomTap && lastRoomTap.id === id && now - lastRoomTap.t < 350) { lastRoomTap = null; drag = null; openDetails(id); return; }
       lastRoomTap = { id, t: now };
     }
     if (drag.type === "pan" && !drag.moved && e.type === "pointerup") {
@@ -1024,7 +996,7 @@ function download(name, text) {
 document.addEventListener("keydown", (e) => {
   if (e.target.closest("input, textarea, select") || $("jsonDlg").open) return;
   if (e.key === "Delete" || e.key === "Backspace") { deleteSelection(); e.preventDefault(); }
-  else if (e.key === "Escape") { closeMenu(); closeFileMenu(); closeWin(); sel = null; setLinkMode(false); render(); }
+  else if (e.key === "Escape") { closeFileMenu(); closeWin(); sel = null; setLinkMode(false); render(); }
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { undoLast(); e.preventDefault(); }
   else if (e.key.toLowerCase() === "l") setLinkMode(!linkMode);
   else if (e.key.toLowerCase() === "n") addRoom();
@@ -1080,8 +1052,8 @@ if (window.chrome && window.chrome.webview) window.chrome.webview.addEventListen
 (function tip() {
   const touch = matchMedia("(pointer: coarse)").matches;
   $("tipText").textContent = touch
-    ? "Appui long sur une pièce : tirer un lien · Double appui : menu de la pièce, ou nouvelle pièce sur le fond"
-    : "Double-clic sur le fond : nouvelle pièce · Clic long sur une pièce : tirer un lien · Double-clic ou clic droit : son menu";
+    ? "Appui long sur une pièce : tirer un lien · Double appui : détails de la pièce, ou nouvelle pièce sur le fond"
+    : "Double-clic sur le fond : nouvelle pièce · Clic long sur une pièce : tirer un lien · Double-clic ou clic droit : ses détails";
   let seen = false; try { seen = localStorage.getItem(STORE + ".tip2") === "1"; } catch (e) { /* rien */ }
   if (!seen) $("tip").classList.add("open");
   $("tipX").onclick = () => { $("tip").classList.remove("open"); try { localStorage.setItem(STORE + ".tip2", "1"); } catch (e) { /* rien */ } };
