@@ -4461,10 +4461,10 @@ function reportText() {
 
 // ---------- default link type: the last one used ----------
 // Symbol of the kind of a link, drawn in the middle of the line (architectural plan): door (leaf and
-// swing), opening (bay between two jambs), visual (eye), acoustic (speaker and waves).
+// swing), opening (two rooms with only a white gap between them, no wall), visual (eye), acoustic (speaker and waves).
 const KIND_ICON = {
   door: '<path d="M-8,6 H8" /><path d="M-5,6 V-7" /><path d="M-5,-7 A13,13 0 0 1 8,6" stroke-dasharray="2 2" />',
-  opening: '<path d="M-9,0 H-4 M4,0 H9" /><path d="M-4,-5 V5 M4,-5 V5" />',
+  opening: '<rect x="-9" y="-6" width="7.5" height="12" fill="currentColor" fill-opacity="0.35" stroke="none" /><rect x="1.5" y="-6" width="7.5" height="12" fill="currentColor" fill-opacity="0.35" stroke="none" />',
   visual: '<path d="M-8,0 Q0,-7 8,0 Q0,7 -8,0 Z" /><circle r="2.4" fill="currentColor" />',
   acoustic: '<path d="M-8,-3 H-5 L-1,-6 V6 L-5,3 H-8 Z" /><path d="M2,-3 Q4,0 2,3 M4.5,-5.5 Q8.5,0 4.5,5.5" />'
 };
@@ -6112,7 +6112,8 @@ function planDoors(cells) {
   const links = planLinks();
   const add = (a, b, kind, seg, wide, same) => {
     const k = [a.key, b.key].sort().join("|"); if (pair.has(k)) return; pair.add(k);
-    const w = same ? seg.len - 0.05 : wide ? seg.len - 0.2 : kind === "opening" ? Math.min(1.8, seg.len - 0.2) : Math.min(0.9, seg.len - 0.2);
+    // An opening leaves no wall at all between its rooms: the whole wall they share is open.
+    const w = same || kind === "opening" ? seg.len - 0.05 : wide ? seg.len - 0.2 : Math.min(0.9, seg.len - 0.2);
     const into = PLAN_HALLS.test(b.name) && !PLAN_HALLS.test(a.name) ? a : b;
     const d = planDoor(kind, a, b, seg, into, w); if (same) d.same = true;
     doors.push(d);
@@ -6761,8 +6762,7 @@ function planDoorLines(d) {
     const t = 0.25;
     out.lines.push([[ax - d.nx * t, ay - d.ny * t], [ax + d.nx * t, ay + d.ny * t]], [[bx - d.nx * t, by - d.ny * t], [bx + d.nx * t, by + d.ny * t]], [[ax + d.nx * 0.15, ay + d.ny * 0.15], [bx + d.nx * 0.15, by + d.ny * 0.15]]);
   } else if (d.kind === "opening") {
-    const t = 0.25;
-    out.lines.push([[ax - d.nx * t, ay - d.ny * t], [ax + d.nx * t, ay + d.ny * t]], [[bx - d.nx * t, by - d.ny * t], [bx + d.nx * t, by + d.ny * t]]);
+    // An opening: no line at all, only the white gap where the wall was.
   } else {
     // Hinge at the first jamb, the leaf open into the room, its swing as a quarter circle.
     out.lines.push([[ax, ay], [ax + d.nx * d.w, ay + d.ny * d.w]]);

@@ -44,6 +44,8 @@ The bubble diagram tool of Aggio Labs (*Organigramme à bulles*): one file, `ind
 - In creative shapes only the exterior walls bend; the interior walls stay on roughly straight axes and need not follow the facade.
 - *Satisfaction* sets what *Autre variante* changes: below a third the shape within the chosen form (never another form), to two thirds the arrangement of the rooms, above that two rooms swapped. *Autre variante* always changes the image.
 
+- An opening (*Ouverture*) leaves no wall at all between its two rooms: the whole wall they share is a white gap, no line, no jambs (plan and diagram symbol).
+
 ## Garage and parking
 
 - A garage has the functional size of its cars (r.cars, else its name, else its area): 1 car 3.7 x 6.1 m, 2 cars 6.1 x 6.1 m, 3 cars 9.2 x 6.7 m, 2.4 m clear height, door 2.7 / 4.9 / 7.6 m wide and 2.13 m high.
