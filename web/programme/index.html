@@ -5167,8 +5167,19 @@ function planItems(F, rnd, jitter) {
 function planSlice(rect, items, rnd, out, row) {
   if (!items.length) return;
   if (row && !items.some((it) => it.combo || it.paired) && items.length > 1) {
-    const list = [...items].sort((a, b) => a.mu - b.mu), need = (it) => Math.max(it.minW || 0, 1.2);
-    const small = (it) => it.room && it.area / rect.h < need(it) - 0.01 && need(it) * rect.h > it.area * 1.15;
+    const list = items.map((it) => ({ ...it })).sort((a, b) => a.mu - b.mu), need = (it) => Math.max(it.minW || 0, 1.2);
+    // The entrance never goes behind another room: it runs the whole depth, from the corridor to the
+    // facade, so it always has its door to the outside.
+    // Nor does a room that needs an exterior wall (a bedroom, a living room): kept at the corridor
+    // side, it would lose its facade to the room wrapped around it.
+    const small = (it) => it.room && !it.room.isEntrance && !needsFacade(it.room) && it.area / rect.h < need(it) - 0.01 && need(it) * rect.h > it.area * 1.15;
+    // An entrance too narrow for its minimum width at that depth takes the width it lacks from its
+    // largest neighbour that can spare it (the minimums are hard).
+    for (const E of list.filter((it) => it.room && it.room.isEntrance && it.area / rect.h < need(it) - 0.01)) {
+      const lack = need(E) * rect.h - E.area;
+      const D = list.filter((o) => o !== E && o.area - lack >= need(o) * rect.h).sort((x, y) => y.area - x.area)[0];
+      if (D) { D.area -= lack; E.area += lack; }
+    }
     for (let i = 0; i < list.length; i++) {
       const S = list[i]; if (!small(S) || S.paired) continue;
       const cand = [list[i - 1], list[i + 1]].filter((o) => o && !o.combo && !o.paired && !small(o));
@@ -5405,7 +5416,10 @@ function planBarFrame(floors, verticals) {
   const G = Math.max(1, ...(above.length ? above : floors).map((F) => F.gross + coreArea));
   const c = siteCalc();
   let W;
-  if (c.w > 0 && c.d > 0) { W = Math.sqrt(G * c.w / c.d); if (G / W > c.d) W = G / c.d; W = Math.min(W, c.w); }
+  // A garage beside the building (its door on the street) takes its width from the envelope.
+  const gar = doc.rooms.filter((r) => r.exterior && GARAGE_RE.test(r.name) && !isModelItem(r)).reduce((a, r) => Math.max(a, garageDims(r).w), 0);
+  const cw0 = c.w > 0 ? Math.max(c.w * 0.5, c.w - gar) : c.w;
+  if (c.w > 0 && c.d > 0) { W = Math.sqrt(G * cw0 / c.d); if (G / W > c.d) W = G / c.d; W = Math.min(W, cw0); }
   else W = Math.sqrt(G * 1.4);
   // A floor of rooms on a corridor (the typical floor of a tower): the bar as deep as a room on each
   // side and the corridor between, its width what the area then needs, within the envelope.
@@ -5421,10 +5435,10 @@ function planBarFrame(floors, verticals) {
     // The rooms and the core fill the two sides; the corridor is the strip between them, the rest of
     // the gross factor (no space left over to become circulation the diagram does not have).
     let Ws = (tot * 1.04 + coreArea) / (2 * deep);
-    if (c.w > 0) Ws = Math.min(Ws, c.w);
+    if (c.w > 0) Ws = Math.min(Ws, cw0);
     W = Ws;
   } else W *= planShapeOf().prop;   // another shape: a longer or shorter bar
-  if (c.w > 0) W = Math.min(W, c.w);
+  if (c.w > 0) W = Math.min(W, cw0);
   W = Math.max(4, Math.round(W * 10) / 10);
   const entry = doc.rooms.find((r) => r.isEntrance && !r.vertical);
   const F0 = floors.find((F) => entry && F.rooms.includes(entry)) || above[0] || floors[0];
@@ -6150,7 +6164,7 @@ function needsFacade(r) { return !!r && !r.vertical && !r.circulation && !r.exte
 // The rooms of a floor without an exterior wall of 1.8 m: one entry per dwelling or room (room#k).
 function planNoFacade(cells) {
   const by = new Map();
-  for (const c of cells) if (c.room && !c.shaft && !c.court && !c.outdoor && needsFacade(c.room)) { const k = (c.key.match(/^.*?#\d+/) || [c.key])[0]; (by.get(k) || by.set(k, []).get(k)).push(c); }
+  for (const c of cells) if (c.room && !c.shaft && !c.court && !c.outdoor && (needsFacade(c.room) || (c.room.isEntrance && !c.room.vertical && !c.room.exterior))) { const k = (c.key.match(/^.*?#\d+/) || [c.key])[0]; (by.get(k) || by.set(k, []).get(k)).push(c); }
   // Its exterior walls added up (a curved room of the fluid plan has many short ones).
   const blocks = cells.filter((c) => !c.court && !c.outdoor);
   const free = (parts) => parts.reduce((a, c) => { const sgn = polyArea(c.poly) > 0 ? 1 : -1; let t = 0;
@@ -6158,7 +6172,8 @@ function planNoFacade(cells) {
       const pt = [(p[0] + q[0]) / 2 + ((q[1] - p[1]) / L) * sgn * 0.3, (p[1] + q[1]) / 2 - ((q[0] - p[0]) / L) * sgn * 0.3];
       if (!blocks.some((o) => pointInPoly(pt, o.poly))) t += L; }
     return a + t; }, 0);
-  return [...by.values()].filter((parts) => free(parts) < 1.8).map((parts) => parts[0]);
+  // The entrance of the building (or of a house) needs a door to the outside: 1 m of exterior wall.
+  return [...by.values()].filter((parts) => free(parts) < (needsFacade(parts[0].room) ? 1.8 : 1.0)).map((parts) => parts[0]);
 }
 function planScore(cells) {
   const byRoom = new Map();
@@ -6230,7 +6245,8 @@ let planDeep = 1, planFrontSeen = 0;
 // keep their size, and no room goes under its minimum. The note under the plan names each room
 // reduced and by how much.
 const PLAN_FIXED_NORMS = new Set(["mechanical", "electrical", "chute-room", "waste-room"]);
-function planShrinkable(r, lv) { const n = roomNorm(r); return !r.vertical && !r.circulation && !outsideFootprint(r, lv) && !isModelItem(r) && !(n && PLAN_FIXED_NORMS.has(n.id)); }
+// Never the parking: its places are counted (places per dwelling), so it never shrinks to fit.
+function planShrinkable(r, lv) { const n = roomNorm(r); return !r.vertical && !r.circulation && r.zone !== "parking" && !GARAGE_RE.test(r.name) && !outsideFootprint(r, lv) && !isModelItem(r) && !(n && PLAN_FIXED_NORMS.has(n.id)); }
 function planAllFit() {
   planShrink = new Map();
   let B = planAllFitForm();
@@ -6292,6 +6308,20 @@ function pointInPoly([x, y], P) {
   }
   return inside;
 }
+// A garage's functional size by its cars (common practice in Canada: 12 x 20 ft for one car, 20 x 20
+// for two, 30 x 22 for three), its clear height and its door: r.cars, else the number in its name
+// (double, triple, 2 voitures), else its area.
+const GARAGE_RE = /^garage|stationnement int[ée]rieur/i;
+const GARAGE_SIZES = { 1: { w: 3.7, d: 6.1 }, 2: { w: 6.1, d: 6.1 }, 3: { w: 9.2, d: 6.7 } };
+const GARAGE_HEIGHT = 2.4, GARAGE_DOOR = { 1: 2.7, 2: 4.9, 3: 7.6 }, GARAGE_DOOR_H = 2.13;
+function garageCars(r) {
+  if (isFinite(r.cars) && r.cars >= 1) return Math.min(3, Math.round(r.cars));
+  const n = String(r.name);
+  if (/triple|3\s*(voitures|autos|cars|places)/i.test(n)) return 3;
+  if (/double|2\s*(voitures|autos|cars|places)/i.test(n)) return 2;
+  return r.area >= 50 ? 3 : r.area >= 34 ? 2 : 1;
+}
+function garageDims(r) { const c = garageCars(r); return { cars: c, ...GARAGE_SIZES[c], h: GARAGE_HEIGHT, door: GARAGE_DOOR[c], doorH: GARAGE_DOOR_H }; }
 function planBalconies(B) {
   const pl = planPlace(B), links = planLinks();
   // The building and its outdoor spaces together within the envelope (the floors above ground: the
@@ -6303,7 +6333,7 @@ function planBalconies(B) {
   for (const P of B.plans) {
     const lvId = P.lv.id, kind = (P.lv.elevation || 0) > 0 ? "env" : "lot";
     const lim = pl ? (kind === "env" ? pl.env : pl.lot) : null;
-    const fits = (pts) => { if (!lim) return true; const e = ext[kind];
+    const fits = (pts, kd = kind) => { const lim = pl ? (kd === "env" ? pl.env : pl.lot) : null; if (!lim) return true; const e = ext[kd];
       const x0 = Math.min(e.x0, ...pts.map((p) => p[0])), x1 = Math.max(e.x1, ...pts.map((p) => p[0])), y0 = Math.min(e.y0, ...pts.map((p) => p[1])), y1 = Math.max(e.y1, ...pts.map((p) => p[1]));
       return x1 - x0 <= lim.w + 0.01 && y1 - y0 <= lim.d + 0.01 && y0 >= U.y0 - (lim.d - (U.y1 - U.y0)) - 0.01; };
     // The yard and the outdoor parking belong to the site (its plan comes later), not to a floor.
@@ -6331,6 +6361,33 @@ function planBalconies(B) {
         const free = (pt) => !blocks.some((c) => pointInPoly(pt, c.poly));
         const area = planArea(r);
         let placed = null;
+        if (GARAGE_RE.test(r.name)) {
+          // A garage opens on the street: beside the building, its door on the front, its size that of
+          // its cars (garageDims); beside the room it is linked to when it can, else anywhere along a
+          // side, else in front of the building. Never at the back.
+          const g = garageDims(r), gw = g.w, gd = Math.max(g.d, area / g.w);
+          const solid = P.cells.filter((c) => !c.court && !c.outdoor), bb = solid.map((c) => polyBox(c.poly));
+          const X0 = Math.min(...bb.map((x) => x.x0)), X1 = Math.max(...bb.map((x) => x.x1)), Y0 = Math.min(...bb.map((x) => x.y0)), Y1 = Math.max(...bb.map((x) => x.y1));
+          const cands = [];
+          for (let yy = Y0; yy <= Math.max(Y0, Y1 - gd) + 0.01; yy += 0.5) cands.push([X1, yy], [X0 - gw, yy]);
+          cands.push(...[0, 0.5, 1].map((f) => [X0 + (X1 - X0 - gw) * f, Y0 - gd]));
+          const ok = cands.map(([x, y]) => rectPoly(x, y, gw, gd)).filter((poly) => {
+            const probe = []; for (const fu of [0.05, 0.5, 0.95]) for (const fv of [0.05, 0.5, 0.95]) probe.push([poly[0][0] + gw * fu, poly[0][1] + gd * fv]);
+            // Nothing between it and the street.
+            const front = [0.1, 0.5, 0.9].every((fu) => !solid.some((c) => { const bx = polyBox(c.poly), x = poly[0][0] + gw * fu; return bx.x0 < x && bx.x1 > x && bx.y1 <= poly[0][1] + 0.01; }));
+            // A garage is part of the building: within the setbacks, as the floors above ground.
+            return probe.every(free) && fits(poly, "env") && front;
+          });
+          const touches = (poly) => cand.some((c) => planShared(c.poly, poly));
+          placed = ok.find(touches) || ok[0] || null;
+          if (!placed) { P.issues.push(`${r.name} : aucun accès possible depuis la rue dans l'aire constructible (${P.lv.name})`); continue; }
+          if (polyArea(placed) < 0) placed = placed.reverse();
+          for (const e of [ext.env, ext.lot]) for (const [x, y] of placed) { e.x0 = Math.min(e.x0, x); e.x1 = Math.max(e.x1, x); e.y0 = Math.min(e.y0, y); e.y1 = Math.max(e.y1, y); }
+          const pb = polyBox(placed);
+          P.cells.push({ room: r, key: key + "#" + k, name: r.name, zone: r.zone, area: gw * gd, outdoor: true, garage: true, onLot: false, poly: placed,
+            gdoor: { x0: pb.x0 + 0.3, y0: pb.y0, x1: pb.x1 - 0.3, y1: pb.y0, tx: 1, ty: 0, len: gw - 0.6 } });
+          continue;
+        }
         const big = kind === "env" && area > 20;
         // A terrace longer than its room's wall reaches past it on either side, still against that wall.
         const tries = edges.flatMap((e) => [Math.min(e.L - 0.2, Math.max(1.8, area / 1.8)), ...(big ? [e.L * 2, e.L * 4, 12, 20, 30, 40].filter((x) => x > e.L) : [])]
@@ -6352,6 +6409,7 @@ function planBalconies(B) {
     }
     if (outs.length) {
       P.doors = planDoors(P.cells);
+      for (const c of P.cells) if (c.gdoor) P.doors.push(planDoor("garage", c, null, c.gdoor, c, c.gdoor.len));
       const b = P.cells.map((c) => polyBox(c.poly));
       P.drawBox = { x0: Math.min(...b.map((x) => x.x0)), y0: Math.min(...b.map((x) => x.y0)), x1: Math.max(...b.map((x) => x.x1)), y1: Math.max(...b.map((x) => x.y1)) };
       const pb = P.cells.filter((c) => !c.onLot).map((c) => polyBox(c.poly));
@@ -6379,7 +6437,12 @@ function planFit(B) {
   const bad = [];
   for (const P of B.plans) {
     const under = (P.lv.elevation || 0) < 0, r = under ? pl.lot : pl.env, e = out(P.box, r);
-    if (e > 0.05) bad.push(`${P.lv.name} : ${fmt(P.W)} × ${fmt(P.D)} m, ${under ? "terrain" : "aire constructible"} ${fmt(r.w)} × ${fmt(r.d)} m`);
+    if (e <= 0.05) continue;
+    // Its rooms alone bigger than the ground they may cover: no form can hold them, the programme
+    // must change (another level, fewer places, smaller rooms); else only its shape is at fault.
+    const net = planRoomsOn(P.lv).reduce((a, x) => a + planArea(x) * (x.count || 1), 0), room = r.w * r.d;
+    bad.push(`${P.lv.name} : ${fmt(P.W)} × ${fmt(P.D)} m, ${under ? "terrain" : "aire constructible"} ${fmt(r.w)} × ${fmt(r.d)} m` +
+      (net > room * 0.97 ? ` ; ses pièces font à elles seules ${fmt(net)} m² pour ${fmt(room)} m² disponibles : répartir ce programme sur un niveau de plus${under ? " (un 2e sous-sol)" : ""} ou le réduire` : ""));
   }
   return bad.length ? { ok: false, text: `Aucune forme ne tient dans le terrain et ses marges (${bad.join(" ; ")}). Réduire le programme de l'étage, ajouter un étage ou revoir les marges.` } : { ok: true };
 }
@@ -6648,7 +6711,7 @@ function planAttempt() {
       if (!w) where.set(cl.room.id, c);
       else if (Math.hypot(c[0] - w[0], c[1] - w[1]) > tol) P.issues.push(`${cl.room.name} décalé : ${P.lv.name}`);
     }
-    for (const c of planNoFacade(P.cells)) P.issues.push(`${c.room.name} : aucun mur extérieur (${P.lv.name})`);
+    for (const c of planNoFacade(P.cells)) P.issues.push(needsFacade(c.room) ? `${c.room.name} : aucun mur extérieur (${P.lv.name})` : `${c.room.name} : aucune porte sur l'extérieur (${P.lv.name})`);
     // A floor is generally no larger than the one below it: a small cantilever is tolerated (5 m² and
     // 3 % of the floor), more is listed.
     const Q = (P.lv.elevation || 0) > 0 ? planBelow({ plans: best.plans }, P) : null;
@@ -6693,7 +6756,11 @@ function planDoorLines(d) {
   const out = { gap: [[ax, ay], [bx, by]], lines: [] };
   // Two parts of one room: no wall between them at all, so no jambs either.
   if (d.same) return out;
-  if (d.kind === "opening") {
+  if (d.kind === "garage") {
+    // An overhead door: its jambs and the door drawn dashed just inside.
+    const t = 0.25;
+    out.lines.push([[ax - d.nx * t, ay - d.ny * t], [ax + d.nx * t, ay + d.ny * t]], [[bx - d.nx * t, by - d.ny * t], [bx + d.nx * t, by + d.ny * t]], [[ax + d.nx * 0.15, ay + d.ny * 0.15], [bx + d.nx * 0.15, by + d.ny * 0.15]]);
+  } else if (d.kind === "opening") {
     const t = 0.25;
     out.lines.push([[ax - d.nx * t, ay - d.ny * t], [ax + d.nx * t, ay + d.ny * t]], [[bx - d.nx * t, by - d.ny * t], [bx + d.nx * t, by + d.ny * t]]);
   } else {

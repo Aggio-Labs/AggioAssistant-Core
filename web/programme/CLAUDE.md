@@ -35,12 +35,20 @@ The bubble diagram tool of Aggio Labs (*Organigramme à bulles*): one file, `ind
 - A corridor is continuous and never passes through a stair: stairs stand beside it, aligned with the core.
 - Stairs and elevators closer than 4 m form one block, walls aligned, no strip between them.
 - No exterior door from a common corridor on the upper floors.
+- The entrance of a house or of the building always has a door to the outside (1 m of exterior wall at least, it runs from the corridor to the facade); a dwelling's entrance opens on the common corridor.
 - Service rooms (garbage chute, waste room...) have their minimum dimensions and a door.
 
 ## Forms and variants
 
 - Creativity is not a live slider and not a mere deformation: it sets how much latitude *Autre variante* takes in the shape. It keeps the plan functional: no detached pavilion, no passage between blocks, no wing turned on its own; wings stay joined to the hub, blocks deformed to join without gaps. No stepped or arc ("pointe de tarte") facades.
+- In creative shapes only the exterior walls bend; the interior walls stay on roughly straight axes and need not follow the facade.
 - *Satisfaction* sets what *Autre variante* changes: below a third the shape within the chosen form (never another form), to two thirds the arrangement of the rooms, above that two rooms swapped. *Autre variante* always changes the image.
+
+## Garage and parking
+
+- A garage has the functional size of its cars (r.cars, else its name, else its area): 1 car 3.7 x 6.1 m, 2 cars 6.1 x 6.1 m, 3 cars 9.2 x 6.7 m, 2.4 m clear height, door 2.7 / 4.9 / 7.6 m wide and 2.13 m high.
+- A garage is reached from the street: beside the building or in front of it, its door on the street side, nothing built between it and the street, never at the back; within the setbacks like the building.
+- The parking never shrinks to fit the lot (its places are counted); a floor whose rooms alone exceed the ground they may cover is reported as such (another level, or a smaller programme).
 
 ## Dwellings
 
