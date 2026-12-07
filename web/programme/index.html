@@ -5069,7 +5069,10 @@ function rectMinus(rect, holes) {
 function planNeedsExits(verticals) { return !circHouse() && verticals.filter((r) => r.vertical === "stair").length >= 2; }
 function planExitDistance(W, D, corridor) { const h = Math.hypot(W, D) / 2; return corridor ? Math.min(h, 9) : Math.max(h, 9); }
 // Stairs and elevators side by side: their slots, a core of depth cd. Given a span, two stairs go to
-// its two ends and the rest to its middle, the gaps between them circulation (gaps).
+// its two ends and the rest against the first, the gap left between them circulation (gaps).
+// Stairs and elevators closer than this stand together, one block without a strip between them:
+// a strip narrower than a room is of no use and breaks the walls of the core.
+const PLAN_STACK_GAP = 4;
 function planCoreSlots(verticals, span) {
   const lie = coreLie(verticals), cW = (r) => coreW(r, lie);
   const cd = Math.max(...verticals.map((r) => coreD(r, lie)));
@@ -5080,7 +5083,8 @@ function planCoreSlots(verticals, span) {
     const A = stairs[0], B = stairs[stairs.length - 1], mid = list.filter((v) => v !== A && v !== B);
     const wA = cW(A.r), wB = cW(B.r), wm = mid.reduce((a, v) => a + cW(v.r), 0);
     slots = [{ r: A.r, x0: 0, x1: wA }];
-    let x = Math.max(wA, Math.min((span - wm) / 2, span - wB - wm));
+    // The elevators against the first stair, one block with it: the gap left is the one to the other.
+    let x = wA;
     for (const v of mid) { const w = cW(v.r); slots.push({ r: v.r, x0: x, x1: x + w }); x += w; }
     slots.push({ r: B.r, x0: span - wB, x1: span }); cw = span;
   } else {
@@ -5225,11 +5229,23 @@ function planBarFrame(floors, verticals) {
     Object.assign(core, { x0: x, y0: y, x1: Math.min(W, x + core.cw), y1: y + core.cd });
   }
   if (exits) {
-    // Across the line of the corridor, behind the core (or mid-depth without one), at x = 0 and x = W.
-    yc = core ? core.y1 + cwc / 2 : spineD ? spineD / 2 : Math.max(D0 / 2, 3);
-    exits = exits.map((r, i) => { const x = shaftDims(r), w = Math.min(x.w, x.d), h = Math.max(x.w, x.d);
-      return { r, w, h, x: i ? W - w : 0, y: Math.max(0, yc - h / 2) }; });
-    if (core) { const lo = exits[0].w + 0.5, hi = W - exits[1].w - 0.5 - core.cw, x = Math.min(Math.max(core.x0, lo), Math.max(lo, hi)); core.x0 = x; core.x1 = x + core.cw; }
+    // At x = 0 and x = W, beside the line of the corridor, never across it: a corridor never passes
+    // through a stair. On the side of the core, their wall on the corridor in line with the core's.
+    exits = exits.map((r, i) => { const x = shaftDims(r), w = Math.min(x.w, x.d), h = Math.max(x.w, x.d); return { r, w, h, x: i ? W - w : 0 }; });
+    const h = Math.max(...exits.map((e) => e.h));
+    let back = false;
+    if (core) {
+      // In front of the corridor when the stairs fit there; otherwise the corridor runs in front of
+      // the core and the stairs stand behind it, their wall on it in line with the core's.
+      if (core.y1 >= h) yc = core.y1 + cwc / 2;
+      else { back = true; const y0 = Math.max(core.y0, cwc); core.y1 = y0 + core.cd; core.y0 = y0; yc = y0 - cwc / 2; }
+      // A core near an exit stair joins it: one block, no strip between them (PLAN_STACK_GAP).
+      const lo = exits[0].w, hi = W - exits[1].w - core.cw;
+      let x = Math.min(Math.max(core.x0, lo), Math.max(lo, hi));
+      if (x - lo < PLAN_STACK_GAP) x = lo; else if (hi - x < PLAN_STACK_GAP) x = hi;
+      core.x0 = x; core.x1 = x + core.cw;
+    } else yc = Math.max(spineD ? spineD / 2 : D0 / 2, h + cwc / 2);
+    exits.forEach((e) => { e.y = back ? yc + cwc / 2 : yc - cwc / 2 - e.h; });
   }
   return { W, D0, core, exits, yc };
 }
