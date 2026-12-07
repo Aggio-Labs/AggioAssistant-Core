@@ -6463,7 +6463,59 @@ function planWarp(plans, c) {
   };
   const area = (cells) => cells.reduce((a, cl) => a + Math.abs(polyArea(cl.poly)), 0);
   const before = area(all);
-  for (const Pl of plans) Pl.cells = Pl.cells.map((cl) => ({ ...cl, poly: split(cl.poly).map(map) }));
+  // Only the outside walls bend (Samuel, 2026-12-07): the inside walls stay on their straight axes.
+  // A corner of the outline moves with the warp; where an inside wall meets the outline, its end only
+  // slides along that wall, so the wall stays on its axis; a corner where inside walls cross, and the
+  // stairs, elevators and shafts, stay put. Courts and open spaces bend with the outline.
+  const K = ([x, y]) => Math.round(x * 100) + "," + Math.round(y * 100);
+  for (const Pl of plans) {
+    const solid = Pl.cells.filter((cl) => !cl.court && !cl.outdoor);
+    const inside = (pt) => solid.some((o) => pointInPoly(pt, o.poly));
+    const outEdge = (cl, p, q) => {
+      const L = Math.hypot(q[0] - p[0], q[1] - p[1]); if (L < 1e-6) return false;
+      const sg = polyArea(cl.poly) > 0 ? 1 : -1, nx = ((q[1] - p[1]) / L) * sg, ny = (-(q[0] - p[0]) / L) * sg;
+      return !inside([(p[0] + q[0]) / 2 + nx * 0.05, (p[1] + q[1]) / 2 + ny * 0.05]);
+    };
+    const dirs = new Map(), fixed = new Set(), onOut = new Set();
+    for (const cl of solid) {
+      const P0 = cl.poly, n = P0.length, rigid = cl.shaft || (cl.room && cl.room.vertical);
+      for (let i = 0; i < n; i++) {
+        const p = P0[i], q = P0[(i + 1) % n], k = K(p);
+        if (rigid) { fixed.add(k); fixed.add(K(q)); }
+        if (outEdge(cl, p, q)) { onOut.add(k); onOut.add(K(q)); continue; }
+        const L = Math.hypot(q[0] - p[0], q[1] - p[1]); if (L < 1e-6) continue;
+        const u = [(q[0] - p[0]) / L, (q[1] - p[1]) / L];
+        for (const kk of [k, K(q)]) (dirs.get(kk) || dirs.set(kk, []).get(kk)).push(u);
+      }
+    }
+    const moved = new Map();
+    const move = (p) => {
+      const k = K(p); if (moved.has(k)) return moved.get(k);
+      let r = p;
+      if (onOut.has(k) && !fixed.has(k)) {
+        const m = map(p), d = [m[0] - p[0], m[1] - p[1]], us = dirs.get(k) || [];
+        // The inside walls ending here: all on one axis, the end slides along it; across, it stays.
+        const axis = us.length ? us[0] : null, one = axis && us.every((u) => Math.abs(u[0] * axis[1] - u[1] * axis[0]) < 0.05);
+        r = !us.length ? m : one ? [p[0] + (d[0] * axis[0] + d[1] * axis[1]) * axis[0], p[1] + (d[0] * axis[0] + d[1] * axis[1]) * axis[1]] : p;
+      }
+      moved.set(k, r); return r;
+    };
+    // The outline edges get a corner where they cross a line of the grid, so a facade bends there.
+    Pl.cells = Pl.cells.map((cl) => {
+      if (cl.outdoor) return cl;
+      if (cl.court) return { ...cl, poly: cl.poly.map(move) };
+      const P0 = cl.poly, out = [];
+      for (let i = 0; i < P0.length; i++) {
+        const p = P0[i], q = P0[(i + 1) % P0.length]; out.push(move(p));
+        if (!outEdge(cl, p, q) || fixed.has(K(p)) || fixed.has(K(q))) continue;
+        const ts = [];
+        if ((p[0] - xm) * (q[0] - xm) < 0) ts.push((xm - p[0]) / (q[0] - p[0]));
+        if ((p[1] - ym) * (q[1] - ym) < 0) ts.push((ym - p[1]) / (q[1] - p[1]));
+        for (const t of ts.sort((m, n) => m - n)) out.push(map([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]));
+      }
+      return { ...cl, poly: out };
+    });
+  }
   const k = Math.sqrt(before / (area(plans.flatMap((Pl) => Pl.cells)) || before)), cx = (x0 + x1) / 2, cy = y0;
   for (const Pl of plans) Pl.cells = Pl.cells.map((cl) => ({ ...cl, poly: cl.poly.map(([x, y]) => [cx + (x - cx) * k, cy + (y - cy) * k]) }));
 }
