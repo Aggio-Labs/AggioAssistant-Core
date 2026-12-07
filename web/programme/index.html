@@ -4143,7 +4143,8 @@ function drawRoom(g, r) {
 }
 function drawCompass() {
   const g = $("compass"); g.innerHTML = "";
-  const rs = visibleRooms();
+  // Placed from the building alone: the models of dwelling drawn beside it never move them.
+  const all = visibleRooms(), own = all.filter((r) => !isModelItem(r)), rs = own.length ? own : all;
   if (!rs.length) return;
   let x1 = -Infinity, y0 = Infinity;
   for (const r of rs) { x1 = Math.max(x1, r.layout.x + radius(r)); y0 = Math.min(y0, r.layout.y - radius(r)); }
