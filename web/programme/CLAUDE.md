@@ -46,6 +46,11 @@ The bubble diagram tool of Aggio Labs (*Organigramme à bulles*): one file, `ind
 
 - An opening (*Ouverture*) leaves no wall at all between its two rooms: the whole wall they share is a white gap, no line, no jambs (plan and diagram symbol).
 
+## Room types and default connections
+
+- Every room has a type (*Type de pièce* in its window, else from its name): common area (living, dining, kitchen, entrance), circulation area (passage, corridor, hall), private area (bedroom, bathroom), technical area (laundry, storage, mechanical).
+- The type sets the connection when the diagram gives none (no link, or a link of no kind): common and circulation areas touching each other never have a wall between them (an opening), unless the link asks for a door; a private or technical room touching a circulation always has a door to it, even without a link.
+
 ## Garage and parking
 
 - A garage has the functional size of its cars (r.cars, else its name, else its area): 1 car 3.7 x 6.1 m, 2 cars 6.1 x 6.1 m, 3 cars 9.2 x 6.7 m, 2.4 m clear height, door 2.7 / 4.9 / 7.6 m wide and 2.13 m high.

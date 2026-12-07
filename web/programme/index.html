@@ -4408,7 +4408,7 @@ function renderReport() {
   h += `<h2>Étages</h2><table><tr><th>Étage</th><th class="n">Élévation (m)</th><th class="n">Nombre</th><th class="n">m² nets</th></tr>${doc.levels.map((l) => row([l.name, l.elevation ?? 0, l.count || 1, doc.rooms.filter((r) => !r.exterior && !isModelItem(r) && onLevel(r, l.id)).reduce((a, r) => a + (r.vertical ? shaftArea(r) : r.area) * (r.count || 1), 0)])).join("")}</table>`;
   h += `<h2>Pièces</h2><table><tr><th>Pièce</th><th>Zone</th><th>Étage</th><th class="n">Nombre</th><th class="n">m² chacune</th><th class="n">Largeur min. (m)</th><th>Remarques</th></tr>${rooms.map((r) => {
     const z = zoneOf(r), lv = r.vertical ? levelsOf(r).map((i) => levelById(i)?.name).filter(Boolean).join(", ") : levelById(levelsOf(r)[0])?.name;
-    const notes = [r.vertical ? (() => { const x = shaftDims(r); return `cage ${fmt(x.w)} × ${fmt(x.d)} m`; })() : null, r.circulation ? "circulation, taille selon le plan" : null,
+    const notes = [roomCategory(r) ? ROOM_CATEGORIES[roomCategory(r)].toLowerCase() : null, r.vertical ? (() => { const x = shaftDims(r); return `cage ${fmt(x.w)} × ${fmt(x.d)} m`; })() : null, r.circulation ? "circulation, taille selon le plan" : null,
       r.unit ? "logement" + (modelOf(r) ? ", modèle « " + modelOf(r).name + " »" : "") : null, r.isEntrance ? "entrée" : null, r.exterior ? "hors brut" : null,
       r.orientation && r.orientation.length ? "orientée " + r.orientation.map((d) => DIRS[d]).join(", ") : null, ...(r.requirements || []).map((q) => `${PRIOS[q.priority || "wanted"]} : ${q.text}`), r.notes || null].filter(Boolean).join(" · ");
     return row([r.name, z ? z.name : "—", lv || "—", r.vertical ? 1 : r.count || 1, r.circulation ? "—" : r.vertical ? shaftArea(r) : r.area, roomMinWidth(r) || "—", notes]);
@@ -4807,6 +4807,7 @@ function roomPanel(s, r) {
     <div><label>Max (m²)</label><input data-k="areaMax" type="number" step="0.5" value="${esc(r.areaMax ?? "")}"></div>
     <div><label>Largeur min. (m)</label><input data-k="minWidth" type="number" step="0.1" value="${esc(r.minWidth ?? "")}" placeholder="${nm ? esc(fmt(nm.minWidth)) : ""}"></div>
     <div><label>Tolérance ± %</label><input data-k="tolerance" type="number" min="0" max="50" step="1" value="${esc(r.tolerance ?? "")}" placeholder="${esc(Math.round(roomTolerance({ ...r, tolerance: undefined }) * 100))}"></div></div>${normHint}`}
+    ${r.vertical || r.unit || r.isModel ? "" : `<label>Type de pièce</label><select data-k="category"><option value="">Auto : ${esc(ROOM_CATEGORIES[roomCategory({ ...r, category: undefined })] || "—")}</option>${Object.entries(ROOM_CATEGORIES).map(([k, n]) => `<option value="${k}"${k === r.category ? " selected" : ""}>${esc(n)}</option>`).join("")}</select>`}
     <label>Zone</label><select data-k="zone"><option value="">—</option>${zones().map((z) => `<option value="${esc(z.id)}"${z.id === r.zone ? " selected" : ""}>${esc(z.name)}</option>`).join("")}</select>
     ${r.inModel ? `<p class="hint">Pièce de ${esc(roomById(r.inModel)?.name || "")} : sur aucun étage, elle détaille les logements de ce modèle.</p>` : ""}${r.vertical || r.inModel ? "" : `<label>Étage</label><select data-k="level"><option value="">—</option>${lv.map((l) => `<option value="${esc(l.id)}"${l.id === r.level ? " selected" : ""}>${esc(l.name)}</option>`).join("")}</select>`}
     ${r.vertical || r.circulation ? "" : `<label>Orientation voulue</label><div class="row">${Object.entries(DIRS).map(([k, n]) => `<label style="margin:0;color:var(--ink)"><input type="checkbox" data-o="${k}" style="width:auto"${(r.orientation || []).includes(k) ? " checked" : ""}> ${n}</label>`).join("")}</div>
@@ -6094,6 +6095,23 @@ function planFluid(F, frame, rnd, jitter) {
 }
 
 // ---------- plan: doors, score, all floors ----------
+// The type of a room (r.category, else from its kind or its name): it sets how the plan joins it to
+// the rooms it touches when the diagram says nothing (no link, or a link of no kind). Common rooms
+// (living, dining, kitchen, entrance) and circulation areas (passage, corridor, hall) open on one
+// another with no wall; a private room (bedroom, bathroom) or a technical one (laundry, storage,
+// mechanical) has a door to the circulation it touches, always; nothing else is joined by default.
+const ROOM_CATEGORIES = { common: "Aire commune", circulation: "Aire de circulation", private: "Aire privée", technical: "Aire technique" };
+const CAT_CIRC = /passage|corridor|couloir|palier|hall|vestibule|landing|lobby|d[ée]gagement|circulation/i;
+const CAT_COMMON = /s[ée]jour|salon|living|salle [àa] manger|dining|cuisine|kitchen|cuisinette|salle familiale|family|entr[ée]e|entry|foyer|coin repas|great room/i;
+const CAT_TECH = /buanderie|laundry|m[ée]canique|mechanical|[ée]lectrique|electrical|rangement|storage|chute|d[ée]chets|garbage|waste|local technique|chaufferie|casiers|garage|atelier|cellier|remise|v[ée]los?|bike/i;
+function roomCategory(r) {
+  if (!r || r.vertical || r.unit || r.exterior || r.isModel) return null;
+  if (ROOM_CATEGORIES[r.category]) return r.category;
+  if (r.circulation || CAT_CIRC.test(r.name)) return "circulation";
+  if (r.isEntrance || CAT_COMMON.test(r.name)) return "common";
+  if (CAT_TECH.test(r.name)) return "technical";
+  return "private";
+}
 const PLAN_HALLS = /circulation|corridor|couloir|palier|hall|vestibule|landing|lobby|passerelle|entr[ée]e|entry/i;
 function planCellCentre(cl) { return polyCentroid(cl.poly); }
 function planDoor(kind, a, b, seg, into, w) {
@@ -6104,6 +6122,7 @@ function planDoor(kind, a, b, seg, into, w) {
 }
 // Doors and openings: along the links first, then one to a hall for a room still closed.
 // A dwelling and a common stair (outside a house): never a door between them, even when linked.
+function planOpenPair(a, b) { const ca = roomCategory(a), cb = roomCategory(b); return (ca === "common" || ca === "circulation") && (cb === "common" || cb === "circulation"); }
 function planUnitStair(a, b) { return !!a && !!b && !circHouse() && ((a.unit && b.vertical) || (b.unit && a.vertical)); }
 function planDoors(cells) {
   const doors = [], rooms = cells.filter((r) => !r.shaft && !r.court), byRoom = new Map();
@@ -6124,11 +6143,29 @@ function planDoors(cells) {
     if (l.relation === "avoid" || l.relation === "indirect" || l.kind === "visual" || l.kind === "acoustic") continue;
     if (planUnitStair(roomById(l.a), roomById(l.b))) continue;
     for (const a of byRoom.get(l.a) || []) for (const b of byRoom.get(l.b) || []) {
-      const seg = planShared(a.poly, b.poly); if (seg) add(a, b, l.kind === "opening" ? "opening" : "door", seg, l.hosted);
+      const seg = planShared(a.poly, b.poly); if (seg) add(a, b, l.kind === "opening" || (l.kind !== "door" && planOpenPair(a.room, b.room)) ? "opening" : "door", seg, l.hosted);
     }
   }
+  // Rooms that touch with no link between them: joined by their types (roomCategory). Two common
+  // or circulation areas open on each other, no wall; a private or technical room has a door to the
+  // circulation it touches (one per circulation room). Never through a link that keeps them apart
+  // (avoid, visual, acoustic: those pairs have a link, so they are left alone), never a dwelling.
+  const linked = new Set(links.map((l) => [l.a, l.b].sort().join("|")));
+  const doorTo = new Set();
+  for (const a of rooms) for (const b of rooms) {
+    if (!a.room || !b.room || a.room === b.room || a.ext || b.ext || a.outdoor || b.outdoor || a.key >= b.key) continue;
+    if (linked.has([a.room.id, b.room.id].sort().join("|"))) continue;
+    const ca = roomCategory(a.room), cb = roomCategory(b.room); if (!ca || !cb) continue;
+    const seg = planShared(a.poly, b.poly); if (!seg || seg.len < 0.9) continue;
+    if (planOpenPair(a.room, b.room)) { add(a, b, "opening", seg); continue; }
+    const closed = ca === "circulation" ? (cb === "private" || cb === "technical" ? b : null) : cb === "circulation" && (ca === "private" || ca === "technical") ? a : null;
+    if (!closed) continue;
+    const circ = closed === a ? b : a, k = closed.key + "|" + circ.room.id;
+    if (doorTo.has(k)) continue; doorTo.add(k);
+    add(a, b, "door", seg);
+  }
   // The parts of one room (a hub room around a core, a corridor in several cells, a space joined to
-  // its room) open all along. Nothing else: a door is a link of the diagram, never added by the plan
+  // its room) open all along. Nothing else: beyond the defaults of the room types above, a door is a link of the diagram, never added by the plan
   // to make it work (a room left without one is listed under the plan, for the diagram to be fixed).
   // Only the parts of one and the same room: two dwellings of one bubble (count 2) are two rooms,
   // with a wall between them (each part knows its own by its key, room#k).
