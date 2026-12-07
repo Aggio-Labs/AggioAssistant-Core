@@ -5815,11 +5815,26 @@ function planRing(F, frame, rnd, jitter) {
   let [D, W] = size(d);
   while (!open(D, W, d) && d > dMin + cw) { d = Math.max(dMin + cw, d - 0.25); [D, W] = size(d); }
   if (!open(D, W, d)) { D = Math.max(D, (isU ? d : 2 * d) + dMin); W = Math.max(1.2 * D, 2 * d + 2); }
+  // With a corridor around the court, the outer corners are left out of the building (the plan need
+  // not be a rectangle): the bands alone hold the rooms, so the ring is sized for the bands to hold
+  // their area, never larger, and no room swells to fill a corner.
+  if (cw) {
+    const e0 = d - cw, ratio = W / D;
+    const bandArea = (D, W) => {
+      const hx0 = (W - hubW) / 2, wide = hx0 < e0 + 1, fD = wide && core && !isU ? Math.min(d, Math.max(core.cd + cw, cw + 1)) : d, hd = wide ? fD : e0;
+      const bs = isU ? [[hx0 - e0, e0], [e0, D - hd], [e0, D - hd], [hx0 - e0, e0]] : [[hx0 - e0, e0], [e0, D - hd - e0], [W - 2 * e0, e0], [e0, D - hd - e0], [hx0 - e0, e0]];
+      return bs.filter(([w, h]) => w >= 1 && h >= 1).reduce((a, [w, h]) => a + w * h, 0);
+    };
+    let lo = 0, hi = D * 4;
+    for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (bandArea(m, m * ratio) < net) lo = m; else hi = m; }
+    const minD = (isU ? d : 2 * d) + dMin, minW = 2 * d + 2;
+    D = Math.max(hi, minD, minW / ratio); W = D * ratio;
+  }
   // The bands in path order from the hub, each with the direction the path runs along it.
   // e: the depth of the bands of rooms (the ring less its corridor); hx0, hx1: the sides of the hub.
   const e = d - cw, hx0 = (W - hubW) / 2, hx1 = (W + hubW) / 2;
-  // With a corridor, the outer corners (e x e) touch it only at a point: no room is cut there, each
-  // joins the room beside it (planJoinBlind), so every room has a wall on the corridor.
+  // With a corridor, the outer corners (e x e) touch it only at a point: they are left out of the
+  // building (notches), so every room has a wall on the corridor and none takes a corner.
   const k = cw ? e : 0;
   // The corners on the side of the hub stop at it (a wide core, its stairs far apart, may leave no
   // band beside it).
@@ -5844,13 +5859,7 @@ function planRing(F, frame, rnd, jitter) {
   const start = isU ? Math.PI / 2 : -Math.PI / 2;
   const ang = (it) => { let a = Math.atan2(it.mt - 0.5, -(it.mu - 0.5)); a = isU ? start - a : a - start; while (a < 0) a += 2 * Math.PI; while (a >= 2 * Math.PI) a -= 2 * Math.PI; return a; };
   const list = [...items].sort((a, b) => ang(a) - ang(b));
-  // A band's share: its area and half of each corner it touches (the corner joins its end rooms).
-  const cap = bands.map((b) => b.w * b.h);
-  for (const r of corners) {
-    const nb = bands.map((b, i) => (planShared(rectPoly(r.x, r.y, r.w, r.h), rectPoly(b.x, b.y, b.w, b.h)) ? i : -1)).filter((i) => i >= 0);
-    nb.forEach((i) => { cap[i] += r.w * r.h / nb.length; });
-  }
-  const total = cap.reduce((a, b) => a + b, 0);
+  const cap = bands.map((b) => b.w * b.h), total = cap.reduce((a, b) => a + b, 0);
   const scale = total / (list.reduce((a, it) => a + it.area, 0) || 1);
   const groups = bands.map(() => []);
   let acc = 0, bi = 0, end = cap[0];
@@ -5873,11 +5882,22 @@ function planRing(F, frame, rnd, jitter) {
     // Along the band in path order.
     const n = groups[i].length, at = (k) => (b.dir[0] === "+" ? k + 0.5 : n - k - 0.5) / n;
     const its = groups[i].map((it, k) => ({ ...it, mu: b.dir[1] === "x" ? b.x + at(k) * b.w : b.x + b.w / 2, mt: b.dir[1] === "y" ? b.y + at(k) * b.h : b.y + b.h / 2 }));
-    if (its.length) planSlice(b, its, rnd, cells);
+    if (its.length && cw) {
+      // One row along the corridor: a room too small for the band's depth (a chute) takes its minimum
+      // width on the corridor, the space behind it joining its neighbour. A band along y is cut as its
+      // mirror along x, then turned back.
+      const ax = b.dir[1] === "x", inner = isU ? (ax ? "start" : b.x < W / 2 ? "end" : "start") : ax ? (b.y < D / 2 ? "end" : "start") : (b.x < W / 2 ? "end" : "start");
+      if (ax) planSlice(b, its, rnd, cells, inner);
+      else {
+        const tmp = [];
+        planSlice({ x: b.y, y: b.x, w: b.h, h: b.w }, its.map((it) => ({ ...it, mu: it.mt, mt: it.mu })), rnd, tmp, inner);
+        for (const c of tmp) cells.push({ ...c, mu: c.mt, mt: c.mu, poly: c.poly.map(([x, y]) => [y, x]) });
+      }
+    } else if (its.length) planSlice(b, its, rnd, cells);
     else cells.push({ room: null, key: "ring-" + i, name: "Circulation", area: b.w * b.h, poly: rectPoly(b.x, b.y, b.w, b.h) });
   });
   corridor.filter((r) => r.w > 0.05 && r.h > 0.05).forEach((r, i) => cells.push({ room: null, key: "ring-corridor-" + i, name: "Circulation", area: r.w * r.h, poly: rectPoly(r.x, r.y, r.w, r.h) }));
-  if (corners.length) planJoinBlind(cells, corners);
+  if (corners.length && !cw) planJoinBlind(cells, corners);
   if (core) {
     // With a ring corridor the core stands on the outer facade, its hall between it and the corridor
     // (no hall wider than the core in front of it); without, on the court side, its hall on the street.
