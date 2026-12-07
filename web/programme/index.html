@@ -5779,11 +5779,12 @@ function planDoors(cells) {
   for (const r of rooms) if (r.room) (byRoom.get(r.room.id) || byRoom.set(r.room.id, []).get(r.room.id)).push(r);
   const has = new Set(), pair = new Set();
   const links = planLinks();
-  const add = (a, b, kind, seg, wide) => {
+  const add = (a, b, kind, seg, wide, same) => {
     const k = [a.key, b.key].sort().join("|"); if (pair.has(k)) return; pair.add(k);
-    const w = wide ? seg.len - 0.2 : kind === "opening" ? Math.min(1.8, seg.len - 0.2) : Math.min(0.9, seg.len - 0.2);
+    const w = same ? seg.len - 0.05 : wide ? seg.len - 0.2 : kind === "opening" ? Math.min(1.8, seg.len - 0.2) : Math.min(0.9, seg.len - 0.2);
     const into = PLAN_HALLS.test(b.name) && !PLAN_HALLS.test(a.name) ? a : b;
-    doors.push(planDoor(kind, a, b, seg, into, w));
+    const d = planDoor(kind, a, b, seg, into, w); if (same) d.same = true;
+    doors.push(d);
     has.add(a.key); has.add(b.key);
   };
   // A stair set in a room first: it opens on it all along their wall.
@@ -5799,7 +5800,7 @@ function planDoors(cells) {
   // Only the parts of one and the same room: two dwellings of one bubble (count 2) are two rooms,
   // with a wall between them (each part knows its own by its key, room#k).
   const own = (c) => (c.key.match(/^.*?#\d+/) || [c.key])[0];
-  for (const parts of byRoom.values()) for (const a of parts) for (const b of parts) if (a !== b && !a.room.vertical && ((a.room.count || 1) <= 1 || own(a) === own(b))) { const seg = planShared(a.poly, b.poly); if (seg) add(a, b, "opening", seg, true); }
+  for (const parts of byRoom.values()) for (const a of parts) for (const b of parts) if (a !== b && !a.room.vertical && ((a.room.count || 1) <= 1 || own(a) === own(b))) { const seg = planShared(a.poly, b.poly); if (seg) add(a, b, "opening", seg, true, a.room === b.room); }
   // The entrance: a door on its facade nearest the street.
   // Only on the floor of the entrance of the diagram: no door to the outside from an upper floor.
   const entry = rooms.find((x) => x.room && x.room.isEntrance && !x.room.vertical && !x.ext);
@@ -6242,6 +6243,8 @@ function planAttempt() {
 function planDoorLines(d) {
   const h = d.w / 2, ax = d.x - d.tx * h, ay = d.y - d.ty * h, bx = d.x + d.tx * h, by = d.y + d.ty * h;
   const out = { gap: [[ax, ay], [bx, by]], lines: [] };
+  // Two parts of one room: no wall between them at all, so no jambs either.
+  if (d.same) return out;
   if (d.kind === "opening") {
     const t = 0.25;
     out.lines.push([[ax - d.nx * t, ay - d.ny * t], [ax + d.nx * t, ay + d.ny * t]], [[bx - d.nx * t, by - d.ny * t], [bx + d.nx * t, by + d.ny * t]]);
@@ -6377,10 +6380,6 @@ function planSvgText(B, opts = {}) {
   B.shown.forEach((P, i) => {
     const bx = boxes[i], X0 = ox, g = [];
     g.push(`<text x="${X0}" y="18" font-size="14" font-weight="600" fill="${ink}">${esc(P.lv.name)}${P.lv.count > 1 ? " ×" + P.lv.count : ""} · ${fmt(P.W)} × ${fmt(P.D)} m</text>`);
-    if (lot) {
-      g.push(`<polygon points="${pts(rectPoly(lot.x0, lot.y0, lot.w, lot.d), X0, bx)}" fill="none" stroke="#2b8a3e" stroke-width="1.2" stroke-dasharray="8 5"/>`);
-      if (lot.env) g.push(`<polygon points="${pts(rectPoly(lot.env.x0, lot.env.y0, lot.env.w, lot.env.d), X0, bx)}" fill="none" stroke="#2b8a3e" stroke-width="0.8" stroke-dasharray="3 4"/>`);
-    }
     for (const r of P.cells) g.push(r.court
       ? `<polygon points="${pts(r.poly, X0, bx)}" fill="#d3f9d8" fill-opacity="0.6" stroke="none"/>`
       : r.detail ? `<polygon points="${pts(r.poly, X0, bx)}" fill="${r.passage ? "#f1f3f5" : r.entry ? ENTRY_COLOR : "none"}" fill-opacity="${r.entry ? 0.55 : 1}" stroke="${ink}" stroke-width="0.8" stroke-linejoin="round"/>`
@@ -6389,7 +6388,15 @@ function planSvgText(B, opts = {}) {
     for (const d of P.doors) {
       const L = planDoorLines(d);
       g.push(`<polyline points="${pts(L.gap, X0, bx)}" stroke="#ffffff" stroke-width="4"/>`);
+      // Between two parts of one room the wall is erased in the colour of the room, not in white.
+      const c = d.same && P.cells.find((o) => o.key === d.a);
+      if (c) g.push(`<polyline points="${pts(L.gap, X0, bx)}" stroke="${planColor(c)}" stroke-opacity="${c.room && !c.room.circulation ? 0.35 : 0.5}" stroke-width="4"/>`);
       for (const l of L.lines) g.push(`<polyline points="${pts(l, X0, bx)}" fill="none" stroke="${d.kind === "entrance" ? "#e8772e" : ink}" stroke-width="${d.kind === "entrance" ? 2 : 1.1}"/>`);
+    }
+    // The lot and its setbacks over the rooms and doors: a door painted over never cuts them.
+    if (lot) {
+      g.push(`<polygon points="${pts(rectPoly(lot.x0, lot.y0, lot.w, lot.d), X0, bx)}" fill="none" stroke="#2b8a3e" stroke-width="1.2" stroke-dasharray="8 5"/>`);
+      if (lot.env) g.push(`<polygon points="${pts(rectPoly(lot.env.x0, lot.env.y0, lot.env.w, lot.env.d), X0, bx)}" fill="none" stroke="#2b8a3e" stroke-width="0.8" stroke-dasharray="3 4"/>`);
     }
     for (const r of P.cells) {
       if (r.shaft || r.ext || r.outline) continue;
