@@ -1,0 +1,49 @@
+# Bubble Diagram (web/programme)
+
+The bubble diagram tool of Aggio Labs (*Organigramme à bulles*): one file, `index.html`, no dependencies. Read `README.md` first: it describes every feature. This file holds the **rules Samuel set** for the tool, so they are never asked again nor broken by a later change. When he sets a new rule, add it here, in its section, in the same change.
+
+## How to work
+
+- **Generic rules only.** A plan problem is fixed by a rule that works for every project, never by a patch for one template or one plan. The goal is plans that work as often as possible.
+- After a change to the plan, run every template in every form (bar, L, T, U, court, split, fluid) at creativity 0 and 60, and compare the problems listed with the run before: no new error, no new flaw.
+- English first in code, identifiers and docs; the interface in French and English (`APP_TITLE`: *Aggio Labs - Organigramme à bulles* / *Bubble Diagram*).
+- The UI stays as simple, dynamic and intuitive as possible: the drawing as large as possible, floating draggable windows (no docked panels), gestures (long press draws a link of the last type, tap a link to change its type, double-click or right-click opens a bubble's window).
+
+## The plan comes from the diagram
+
+- **The plan is generated strictly from the diagram.** If the diagram is wrong, the plan is wrong. Never add an element to the plan to make it compliant; fix the rule at the diagram level instead (the circulation rule, the models).
+- No hall, corridor or room in the plan that the diagram does not have. A space left over joins a room beside it.
+- **Passages and corridors in the plan are always the minimum** that joins the rooms, never the diagram's `grossFactor` estimate (that stays for the diagram's areas). No superfluous passage.
+- Circulation is a bubble without area (`circulation: true`). A floor with three rooms or more reached on their own, or **two dwellings or more**, gets a corridor bubble linked to them, to the stairs and to the entrance. A hall is never the room that reaches several dwellings.
+- Stairs and elevators are bubbles (`vertical`) on every floor they serve, never a link between floors. Their shafts have fixed dimensions (`SHAFTS`, `project.shafts`).
+
+## Hard constraints
+
+- **Minimum dimensions are hard constraints**, never only a warning: a room is grown and the plan made again. The rooms grown are named on the info line.
+- **The plan never crosses the lot line, nor the setbacks** when they are applied (a parking below ground may use the whole lot). A form that does not fit falls back to the nearest form that does; when none fits, the adjustable rooms shrink in proportion (never the stairs, elevators, circulation, outdoor spaces, mechanical, electrical, garbage chute or waste room), a tenth at most per step, and a note names each room reduced.
+- **Every dwelling has a door** on the corridor, the stair or the hall. A dwelling without access is never an acceptable plan: it is avoided first and listed.
+- Bedrooms, living rooms and dwellings always touch an exterior wall (1.8 m at least).
+- A room linked to an outdoor space (balcony, terrace) touches the facade. Balconies belong to the dwelling models and are drawn on the plan.
+
+## Stairs, elevators and corridors
+
+- Exit stairs stand at opposite ends (NBC 3.4.2.3 distance checked).
+- A corridor is continuous and never passes through a stair: stairs stand beside it, aligned with the core.
+- Stairs and elevators closer than 4 m form one block, walls aligned, no strip between them.
+- No exterior door from a common corridor on the upper floors.
+- Service rooms (garbage chute, waste room...) have their minimum dimensions and a door.
+
+## Forms and variants
+
+- Creativity is not a live slider and not a mere deformation: it sets how much latitude *Autre variante* takes in the shape. It keeps the plan functional: no detached pavilion, no passage between blocks, no wing turned on its own; wings stay joined to the hub, blocks deformed to join without gaps. No stepped or arc ("pointe de tarte") facades.
+- *Satisfaction* sets what *Autre variante* changes: below a third the shape within the chosen form (never another form), to two thirds the arrangement of the rooms, above that two rooms swapped. *Autre variante* always changes the image.
+
+## Dwellings
+
+- A dwelling's rooms are a **model**: a large bubble in the same diagram holding room bubbles and links, applied to dwellings by a long press (`unit.model`); one model gives the same arrangement in every dwelling it applies to. Templates come with one typical model per dwelling type (studio, 3½, 4½, 5½).
+- The dwelling entrance (orange) is always the first room from the corridor, at the door, 1.5 m wide at least.
+- Dwellings counted in one bubble are distinct on the plan (a wall between them, numbered *n°*).
+
+## Direction
+
+- Later: the tool moves to its own repository, independent of AggioAssistant, which only gets a button opening the web page. The report (*Rapport* tab, PDF and Markdown for an AI) is what an AI uses to draw the technical plan and the 3D model.
