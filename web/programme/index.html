@@ -3517,7 +3517,10 @@ function circFloor(lv) {
   // Two dwellings or more always get a circulation of their own: a hall is their way in, never the
   // room that reaches each of them (a room can't touch every door of a floor).
   const hub = on.find((r) => r.circulation) || (!circHouse() && units < 2 && on.find((r) => !r.vertical && !r.exterior && !r.unit && CIRC_HUBS.test(r.name))) || null;
-  return { on, need, hub, needed: n >= 3 || units >= 2 };
+  // A dwelling never opens on a common stair (outside a house): one dwelling and a stair on a floor
+  // need a landing between them.
+  const stairUnit = units >= 1 && !circHouse() && on.some((r) => r.vertical);
+  return { on, need, hub, needed: n >= 3 || units >= 2 || stairUnit };
 }
 function circSig(r) { return [r.name, r.zone, r.level, r.count, r.unit, r.exterior, r.vertical, (r.levels || []).join(",")].join("|"); }
 let circSeen = new Map();
@@ -3537,7 +3540,8 @@ function circulationRule(all) {
     if (!hub && F.needed) {
       const house = circHouse(), units = F.need.some((r) => r.unit);
       const zone = house ? (F.need[0] && F.need[0].zone) : (zones().find((z) => z.privacy === "public") || {}).id;
-      const name = house ? "Passage" : units ? "Corridor commun" : "Corridor";
+      const one = F.need.filter((r) => r.unit).reduce((a, r) => a + (r.count || 1), 0) === 1 && F.need.length === 1;
+      const name = house ? "Passage" : one ? "Palier" : units ? "Corridor commun" : "Corridor";
       hub = { id: uniqueId(name + (lv && doc.levels.length > 1 ? "-" + lv : "")), name, circulation: true, area: 0 };
       if (zone) hub.zone = zone;
       if (lv) hub.level = lv;
@@ -3557,6 +3561,17 @@ function circulationRule(all) {
     }
     // Every room is reached: a room, a stair or an elevator with no link on this floor joins its circulation.
     for (const r of F.on) if (r !== hub && !outsideFootprint(r, levelById(lv)) && !linkedOn(r, lv)) link(r.id, hub.id, "required");
+  }
+  // No dwelling opens on a common stair, on any floor (a link drawn since too): its link to the
+  // stair goes to the floor's circulation instead.
+  if (!circHouse()) for (let i = doc.links.length - 1; i >= 0; i--) {
+    const l = doc.links[i], a = roomById(l.a), b = roomById(l.b);
+    if (!a || !b || l.relation === "avoid") continue;
+    const u = a.unit && b.vertical ? a : b.unit && a.vertical ? b : null;
+    if (!u || u.isModel || isModelItem(u)) continue;
+    const hub = circFloor(levelsOf(u)[0] || null).hub;
+    if (!hub || !hub.circulation) continue;
+    doc.links.splice(i, 1); link(u.id, hub.id, "required");
   }
   circSeen = new Map(doc.rooms.map((r) => [r.id, circSig(r)]));
   return added;
@@ -5992,6 +6007,8 @@ function planDoor(kind, a, b, seg, into, w) {
   return { kind, a: a.key, b: b ? b.key : null, x: cx, y: cy, w, tx: seg.tx, ty: seg.ty, nx, ny };
 }
 // Doors and openings: along the links first, then one to a hall for a room still closed.
+// A dwelling and a common stair (outside a house): never a door between them, even when linked.
+function planUnitStair(a, b) { return !!a && !!b && !circHouse() && ((a.unit && b.vertical) || (b.unit && a.vertical)); }
 function planDoors(cells) {
   const doors = [], rooms = cells.filter((r) => !r.shaft && !r.court), byRoom = new Map();
   for (const r of rooms) if (r.room) (byRoom.get(r.room.id) || byRoom.set(r.room.id, []).get(r.room.id)).push(r);
@@ -6008,6 +6025,7 @@ function planDoors(cells) {
   // A stair set in a room first: it opens on it all along their wall.
   for (const l of [...links].sort((x, y) => !!y.hosted - !!x.hosted)) {
     if (l.relation === "avoid" || l.relation === "indirect" || l.kind === "visual" || l.kind === "acoustic") continue;
+    if (planUnitStair(roomById(l.a), roomById(l.b))) continue;
     for (const a of byRoom.get(l.a) || []) for (const b of byRoom.get(l.b) || []) {
       const seg = planShared(a.poly, b.poly); if (seg) add(a, b, l.kind === "opening" ? "opening" : "door", seg, l.hosted);
     }
@@ -6487,7 +6505,7 @@ function planAttempt() {
     for (const cl of planInaccessible(P.cells, P.doors)) {
       if (cl.room.vertical) continue;
       const n = (cl.key.match(/#(\d+)/) || [])[1], name = cl.room.name + ((cl.room.count || 1) > 1 && n !== undefined ? " n° " + (+n + 1) : "");
-      if (!P.issues.some((t) => t.startsWith(name + " sans accès"))) P.issues.push(`${name} sans accès${cl.room.unit ? " (aucune porte depuis le corridor, l'escalier ou le hall)" : ""} : ${P.lv.name}`);
+      if (!P.issues.some((t) => t.startsWith(name + " sans accès"))) P.issues.push(`${name} sans accès${cl.room.unit ? " (aucune porte sur le corridor, le palier ou le hall ; jamais directement sur un escalier commun)" : ""} : ${P.lv.name}`);
     }
     for (const cl of P.cells) {
       if (!cl.room || !cl.room.vertical || cl.shaft) continue;
