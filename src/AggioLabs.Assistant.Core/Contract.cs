@@ -43,12 +43,17 @@ namespace AggioLabs.Assistant.Core
         public string Name, Description, Activity;
         public Dictionary<string, object> Schema;
         public bool Writes;
+        // answers an image (capture_view): given only to a model that sees images
+        public bool Image;
 
         public Dictionary<string, object> Mcp() => new Dictionary<string, object>
         {
             ["name"] = Name,
             ["description"] = Description,
             ["inputSchema"] = Schema ?? new Dictionary<string, object> { ["type"] = "object", ["properties"] = new Dictionary<string, object>() },
+            // what a client shows of it (ChatGPT asks before a tool not read only); the card
+            // of the palette is asked for a write whatever the client does
+            ["annotations"] = new Dictionary<string, object> { ["readOnlyHint"] = !Writes, ["destructiveHint"] = Writes },
         };
     }
 

@@ -10,8 +10,9 @@ Le cœur commun des plug-ins d'**AggioAssistant** : tout ce qui ne dépend d'auc
 
 - **Claude Code** : trouver, installer et lancer Claude Code, installé et connecté par l'utilisateur avec son propre compte Claude (jamais une clé d'API). Il tourne isolé (`--tools ""`, `--strict-mcp-config`, sans les réglages de l'utilisateur).
 - **La conversation** : l'échange avec Claude Code et sa lecture en JSON.
+- **Les autres modèles** : un modèle local d'[Ollama](https://ollama.com) (Qwen3, Llama), sur l'ordinateur de l'utilisateur sans compte, et GPT d'OpenAI avec la clé d'API de l'utilisateur, gardée chiffrée et refusée tant qu'il n'a pas autorisé la facturation à l'usage (un aperçu, caché tant qu'il n'est pas essayé). Le cœur fait pour eux la boucle de l'agent (`ApiChat.cs`), avec les mêmes outils et les mêmes cartes.
 - **Le serveur MCP** : HTTP sur `127.0.0.1`, avec un jeton par session. C'est le seul chemin par lequel Claude atteint le logiciel hôte.
-- **Les approbations** : les lectures sont libres, chaque écriture est d'abord approuvée par l'utilisateur sur une carte, et ne s'applique qu'à la cible approuvée.
+- **Les approbations** : les lectures sont libres, chaque écriture est d'abord approuvée par l'utilisateur sur une carte, et ne s'applique qu'à la cible approuvée, quel que soit le client ou le modèle qui la demande.
 - **La vue de la conversation** (WPF, Windows seulement) et ses cartes d'approbation.
 - **Le contrat de l'hôte** : `IHost`, ce que chaque logiciel fournit (ses outils et leur exécution, la carte d'une écriture, ses instructions, son dossier de travail), et `IHostView`, ce que montre sa palette (texte d'accueil, thème, menu, docs). Le plug-in donne son hôte à `CoreHost.Current` au chargement.
 - **Le pont stdio** pour les clients Claude externes (plus tard).
@@ -34,8 +35,8 @@ Il faut le SDK .NET 10 (et le runtime .NET 8 pour les tests sous .NET 8). Le paq
 
 | Dossier | Contenu |
 |---|---|
-| `src/AggioLabs.Assistant.Core` | Le cœur : `Cli.cs`, `Chat.cs`, `Server.cs`, `Approvals.cs`, `JsonText.cs`, `Contract.cs`, `ChatView.cs` |
-| `tests/AggioLabs.Assistant.Core.Tests` | Les tests : JSON, serveur MCP en HTTP, approbations, arguments de Claude Code, avec un faux hôte. Ils tournent sans AutoCAD, Revit, Claude Code ni Windows. |
+| `src/AggioLabs.Assistant.Core` | Le cœur : `Cli.cs`, `Chat.cs`, `Models.cs`, `ApiChat.cs`, `Preferences.cs`, `Server.cs`, `ToolCalls.cs`, `Approvals.cs`, `JsonText.cs`, `Contract.cs`, `ChatView.cs` |
+| `tests/AggioLabs.Assistant.Core.Tests` | Les tests : JSON, serveur MCP en HTTP, approbations, arguments de Claude Code, les modèles d'Ollama et d'OpenAI face à des réponses écrites dans les tests, avec un faux hôte. Ils tournent sans AutoCAD, Revit, Claude Code, Ollama, OpenAI ni Windows. |
 
 La CI construit et teste chaque push. Un tag `v<version>` publie cette version sur nuget.org par publication de confiance : une stratégie du propriétaire sur nuget.org fait confiance à ce dépôt, et le secret `NUGET_USER` nomme son membre. Aucune clé d'API n'est conservée.
 

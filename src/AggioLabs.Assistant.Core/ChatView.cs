@@ -23,11 +23,15 @@
 // theme are named Dyl.<name> (Back, Surface, Text, Muted, Border, ErrorText), the names of the
 // windows of DynALisp, where the Assistant started.
 //
-//   top       New chat, the model (Sonnet, Opus: a view choice, kept for the session),
-//             the menu (the on/off choices of the host: Allow Lisp), Open Docs
+//   top       New chat, the model (Claude Sonnet or Opus, a local model of Ollama, GPT once
+//             its preview is shown: ModelCatalog, kept in Preferences; going from Claude to
+//             another model starts a new chat), the menu (the on/off choices of the host:
+//             Allow Lisp; with GPT, its API key and Allow pay-per-use billing), Open Docs
 //   banner    what to do before the first message: install Claude Code (the installer of
 //             Anthropic, in a console the user sees), sign in (claude auth login, in a
-//             console), Check again; and a note when ANTHROPIC_API_KEY is set
+//             console); for a local model, install Ollama (its page) or download the model
+//             (ollama pull, in a console); for GPT, its key and pay-per-use billing, a box
+//             the user ticks; Check again; and a note when ANTHROPIC_API_KEY is set
 //   messages  the conversation, its text selectable, code blocks in a fixed font; a pale
 //             line for each tool Claude uses (its Activity: Reading layers...), and the
 //             approval card of a change (ShowCard): what it does, where, the code or the
@@ -63,20 +67,25 @@ namespace AggioLabs.Assistant.Core
         // The host as the palette sees it (CoreHost.Current, which must fill IHostView too).
         static IHostView View => CoreHost.Current as IHostView ?? throw new InvalidOperationException("The host of the Assistant does not fill IHostView.");
 
-        public readonly Chat Chat = new Chat();
+        // The conversation of the model chosen: Claude Code (_claude) or a model of an API (_api).
+        public IChat Chat { get; private set; }
+        readonly Chat _claude = new Chat();
+        ApiChat _api;
+        bool _quiet;   // the model list set by the code, not the user
 
         readonly StackPanel _list = new StackPanel();
         readonly ScrollViewer _scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         readonly TextBox _input = new TextBox { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 44, MaxHeight = 140, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         readonly Button _send = new Button { Content = "Send", MinWidth = 64 };
         readonly Button _stop = new Button { Content = "Stop", MinWidth = 64, Visibility = Visibility.Collapsed };
-        readonly ComboBox _model = new ComboBox { Width = 90 };
+        readonly ComboBox _model = new ComboBox { Width = 150 };
         readonly TextBlock _status = new TextBlock { Margin = new Thickness(0, 4, 0, 0) };
         readonly Border _banner = new Border { Padding = new Thickness(10), Margin = new Thickness(8, 0, 8, 8), CornerRadius = new CornerRadius(4), Visibility = Visibility.Collapsed };
         readonly TextBlock _bannerText = new TextBlock { TextWrapping = TextWrapping.Wrap };
         readonly Button _install = new Button { Content = "Install Claude Code" };
         readonly Button _login = new Button { Content = "Sign in" };
         readonly Button _recheck = new Button { Content = "Check again" };
+        readonly CheckBox _payPerUse = new CheckBox { Content = "Allow pay-per-use billing (OpenAI bills each use to your key)", Margin = new Thickness(0, 8, 0, 0) };
         readonly TextBlock _keyNote = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 0, 8, 8), Visibility = Visibility.Collapsed };
 
         bool _ready, _checking;
@@ -84,7 +93,9 @@ namespace AggioLabs.Assistant.Core
         StackPanel _cur;           // the message being written
         readonly StringBuilder _curText = new StringBuilder();
 
-        static readonly (string Label, string Value)[] Models = { ("Sonnet", "sonnet"), ("Opus", "opus") };
+        List<ModelChoice> _models;
+        ModelChoice Choice => _model.SelectedIndex >= 0 && _models != null && _model.SelectedIndex < _models.Count ? _models[_model.SelectedIndex] : ModelCatalog.Default;
+        string _action;   // what the banner offers for a model of an API: install, pull, key
 
         public ChatView()
         {
@@ -106,8 +117,8 @@ namespace AggioLabs.Assistant.Core
             var docs = new Button { Content = "Open Docs" };
             var menu = new Button { Content = "\u2026", MinWidth = 28, ToolTip = "Settings of the Assistant" };
             menu.Click += (s, e) => Menu(menu);
-            foreach (var m in Models) _model.Items.Add(m.Label);
-            _model.SelectedIndex = 0;
+            Chat = _claude;
+            FillModels();
             newChat.Click += (s, e) => NewChat();
             docs.Click += (s, e) => OpenDocs();
             _model.SelectionChanged += (s, e) => ModelChanged();
@@ -127,13 +138,24 @@ namespace AggioLabs.Assistant.Core
             // banner
             var bp = new StackPanel();
             bp.Children.Add(_bannerText);
+            bp.Children.Add(_payPerUse);
             var bb = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
             foreach (var b in new[] { _install, _login, _recheck }) { b.Margin = new Thickness(0, 0, 6, 0); bb.Children.Add(b); }
             bp.Children.Add(bb);
             _banner.Child = bp;
             _banner.SetResourceReference(Border.BackgroundProperty, "Dyl.Surface");
-            _install.Click += (s, e) => Run(Cli.InstallCommand);
-            _login.Click += (s, e) => { var exe = Cli.Find(); if (exe != null) Run(Cli.LoginCommand(exe)); };
+            _install.Click += (s, e) =>
+            {
+                if (Chat == _claude) Run(Cli.InstallCommand);
+                else if (_action == "install") Open("https://ollama.com/download");
+                else if (_action == "pull") Run(_api.PullCommand);
+            };
+            _login.Click += (s, e) =>
+            {
+                if (Chat == _claude) { var exe = Cli.Find(); if (exe != null) Run(Cli.LoginCommand(exe)); }
+                else KeyWindow();
+            };
+            _payPerUse.Click += (s, e) => { SetPayPerUse(_payPerUse.IsChecked == true); Check(true); };
             _recheck.Click += (s, e) => Check(true);
             _keyNote.SetResourceReference(TextBlock.ForegroundProperty, "Dyl.ErrorText");
             var heads = new StackPanel();
@@ -178,11 +200,10 @@ namespace AggioLabs.Assistant.Core
                 }
             };
 
-            Chat.Delta += t => Ui(() => OnDelta(t));
-            Chat.Message += t => Ui(() => OnMessage(t));
-            Chat.TurnEnd += (err, login) => Ui(() => OnTurnEnd(err, login));
-            Chat.KeySource += src => Ui(() => ShowKeyNote(src));
-            Chat.ToolUse += name => Ui(() => OnToolUse(name));
+            Listen(_claude);
+            var first = Choice;
+            if (first.Provider != Provider.Claude) Use(first);
+            else _claude.Model = first.Name;
 
             Content = root;
             Welcome();
@@ -190,6 +211,110 @@ namespace AggioLabs.Assistant.Core
         }
 
         void Ui(Action a) => Dispatcher.BeginInvoke(a);
+
+        // The events of a conversation, taken only while it is the one shown.
+        void Listen(IChat c)
+        {
+            c.Delta += t => Ui(() => { if (Chat == c) OnDelta(t); });
+            c.Message += t => Ui(() => { if (Chat == c) OnMessage(t); });
+            c.TurnEnd += (err, login) => Ui(() => { if (Chat == c) OnTurnEnd(err, login); });
+            c.KeySource += src => Ui(() => { if (Chat == c) ShowKeyNote(src); });
+            c.ToolUse += name => Ui(() => { if (Chat == c) OnToolUse(name); });
+        }
+
+        // ---- the models ---------------------------------------------------------------
+
+        // The models offered (GPT only once its preview is shown), the one kept selected.
+        void FillModels()
+        {
+            _quiet = true;
+            _models = ModelCatalog.Shown();
+            _model.Items.Clear();
+            foreach (var m in _models) _model.Items.Add(m.Label);
+            ModelChoice kept;
+            try { kept = Preferences.Model; } catch { kept = ModelCatalog.Default; }
+            _model.SelectedIndex = Math.Max(0, _models.IndexOf(kept));
+            _quiet = false;
+        }
+
+        // Talks to m from now on: Claude Code for Claude, else the conversation of an API.
+        void Use(ModelChoice m)
+        {
+            if (m.Provider == Provider.Claude)
+            {
+                Chat = _claude;
+                _claude.Model = m.Name;
+                return;
+            }
+            if (_api == null)
+            {
+                _api = new ApiChat(m);
+                try { _api.OllamaUrl = Preferences.OllamaUrl; } catch { }
+                Listen(_api);
+            }
+            else _api.Model = m.Id;
+            Chat = _api;
+        }
+
+        void Select(ModelChoice m)
+        {
+            int i = _models.IndexOf(m);
+            if (i < 0 || _model.SelectedIndex == i) return;
+            _quiet = true;
+            _model.SelectedIndex = i;
+            _quiet = false;
+        }
+
+        static void Open(string url)
+        {
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }
+            catch (Exception e) { CoreHost.Current.Say("\n--> Unable to open " + url + ": " + e.Message); }
+        }
+
+        void SetPayPerUse(bool on)
+        {
+            try { Preferences.PayPerUse = on; }
+            catch (Exception e) { Error(e.Message); }
+        }
+
+        // The API key of OpenAI: typed in a box that hides it, kept encrypted (Preferences).
+        void KeyWindow()
+        {
+            var w = new Window
+            {
+                Title = "OpenAI API key",
+                Width = 420, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
+                WindowStartupLocation = WindowStartupLocation.CenterScreen, ShowInTaskbar = false,
+            };
+            var p = new StackPanel { Margin = new Thickness(12) };
+            p.Children.Add(new TextBlock
+            {
+                Text = "Your API key of OpenAI (platform.openai.com). It is kept encrypted on this computer, for your Windows account only, and sent only to OpenAI, which bills each use to it.",
+                TextWrapping = TextWrapping.Wrap,
+            });
+            var box = new PasswordBox { Margin = new Thickness(0, 10, 0, 10) };
+            p.Children.Add(box);
+            var b = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            var save = new Button { Content = "Save", MinWidth = 72, IsDefault = true };
+            var remove = new Button { Content = "Remove", MinWidth = 72, Margin = new Thickness(6, 0, 0, 0) };
+            var cancel = new Button { Content = "Cancel", MinWidth = 72, Margin = new Thickness(6, 0, 0, 0), IsCancel = true };
+            save.Click += (s, e) => { w.Tag = box.Password; w.Close(); };
+            remove.Click += (s, e) => { w.Tag = ""; w.Close(); };
+            remove.IsEnabled = Preferences.HasKey;
+            b.Children.Add(save);
+            b.Children.Add(remove);
+            b.Children.Add(cancel);
+            p.Children.Add(b);
+            w.Content = p;
+            box.Focus();
+            w.ShowDialog();
+            if (w.Tag is string key)
+            {
+                try { Preferences.SetKey(key); }
+                catch (Exception e) { Error(e.Message); }
+                if (Chat == _api) Check(true);
+            }
+        }
 
         // ---- theme ------------------------------------------------------------------
 
@@ -236,6 +361,18 @@ namespace AggioLabs.Assistant.Core
         {
             if (_checking || (_ready && !again)) return;
             _checking = true;
+            if (Chat == _api)
+            {
+                var api = _api;
+                _status.Text = api.Choice.Local ? "Looking for Ollama..." : "";
+                new Thread(() =>
+                {
+                    ApiChat.Readiness r;
+                    try { r = api.Check(); } catch (Exception e) { r = new ApiChat.Readiness { Problem = e.Message, Action = "" }; }
+                    Ui(() => CheckedApi(api, r));
+                }) { IsBackground = true, Name = "Assistant check" }.Start();
+                return;
+            }
             _status.Text = "Looking for Claude Code...";
             new Thread(() =>
             {
@@ -264,20 +401,42 @@ namespace AggioLabs.Assistant.Core
             else
             {
                 _banner.Visibility = Visibility.Collapsed;
-                Chat.Exe = exe;
+                _claude.Exe = exe;
                 _ready = true;
             }
             if (Cli.ApiKeySet()) ShowKeyNote("ANTHROPIC_API_KEY");
+            if (Chat != _claude) { Check(true); return; }
             _status.Text = _ready ? "Claude Code " + version : "";
             UpdateState();
             if (_ready) _input.Focus();
         }
 
-        void Banner(string text, bool install, bool login)
+        void CheckedApi(ApiChat api, ApiChat.Readiness r)
+        {
+            _checking = false;
+            if (Chat != api) { Check(true); return; }
+            _ready = r == null;
+            _action = r?.Action;
+            _keyNote.Visibility = Visibility.Collapsed;
+            if (r == null) _banner.Visibility = Visibility.Collapsed;
+            else if (r.Action == "install") Banner(r.Problem, install: true, login: false, installText: "Install Ollama");
+            else if (r.Action == "pull") Banner(r.Problem, install: true, login: false, installText: "Download model");
+            else if (r.Action == "key") Banner(r.Problem, install: false, login: true, loginText: "API key...", pay: true);
+            else Banner(r.Problem, install: false, login: false);
+            _status.Text = !_ready ? "" : api.Choice.Local ? api.Choice.Label.Replace(" (local)", "") + ", on this computer" : api.Choice.Label + ", billed by OpenAI to your key";
+            UpdateState();
+            if (_ready) _input.Focus();
+        }
+
+        void Banner(string text, bool install, bool login, string installText = "Install Claude Code", string loginText = "Sign in", bool pay = false)
         {
             _bannerText.Text = text;
+            _install.Content = installText;
+            _login.Content = loginText;
             _install.Visibility = install ? Visibility.Visible : Visibility.Collapsed;
             _login.Visibility = login ? Visibility.Visible : Visibility.Collapsed;
+            _payPerUse.Visibility = pay ? Visibility.Visible : Visibility.Collapsed;
+            if (pay) { try { _payPerUse.IsChecked = Preferences.PayPerUse; } catch { } }
             _banner.Visibility = Visibility.Visible;
         }
 
@@ -319,6 +478,18 @@ namespace AggioLabs.Assistant.Core
                 };
                 m.Items.Add(item);
             }
+            if (ModelCatalog.ShowPreview)
+            {
+                if (m.Items.Count > 0) m.Items.Add(new Separator());
+                var key = new MenuItem { Header = "OpenAI API key...", ToolTip = "Kept encrypted on this computer, used only for GPT." };
+                key.Click += (s, e) => KeyWindow();
+                m.Items.Add(key);
+                bool pay = false;
+                try { pay = Preferences.PayPerUse; } catch { }
+                var payItem = new MenuItem { Header = "Allow pay-per-use billing", IsCheckable = true, IsChecked = pay, ToolTip = "GPT runs on your OpenAI API key: OpenAI bills each use to it. Off: GPT is refused." };
+                payItem.Click += (s, e) => { SetPayPerUse(payItem.IsChecked); if (Chat == _api) Check(true); };
+                m.Items.Add(payItem);
+            }
             if (m.Items.Count == 0) m.Items.Add(new MenuItem { Header = "No settings", IsEnabled = false });
             m.IsOpen = true;
         }
@@ -339,7 +510,7 @@ namespace AggioLabs.Assistant.Core
             }
             catch (Exception e)
             {
-                Error("Unable to start Claude Code: " + e.Message);
+                Error((Chat == _claude ? "Unable to start Claude Code: " : "Unable to reach the model: ") + e.Message);
             }
             UpdateState();
             End();
@@ -379,7 +550,8 @@ namespace AggioLabs.Assistant.Core
             if (err != null)
             {
                 Error(err);
-                if (login) { _ready = false; Banner("Sign in to Claude Code with your Claude account, then Check again.", install: false, login: true); }
+                if (login && Chat == _claude) { _ready = false; Banner("Sign in to Claude Code with your Claude account, then Check again.", install: false, login: true); }
+                else if (login || (Chat == _api && _api.Choice.Local)) { _ready = false; Check(true); }
             }
             UpdateState();
             End();
@@ -404,11 +576,38 @@ namespace AggioLabs.Assistant.Core
 
         void ModelChanged()
         {
-            int i = _model.SelectedIndex;
-            if (i < 0) return;
-            Chat.Model = Models[i].Value;
-            // an idle process ends: the next message starts the same conversation on this model
-            if (!Chat.Busy) Chat.Stop();
+            if (_quiet || _model.SelectedIndex < 0) return;
+            var m = Choice;
+            try { Preferences.Model = m; } catch { }
+            bool claude = m.Provider == Provider.Claude;
+            if (claude && Chat == _claude)
+            {
+                _claude.Model = m.Name;
+                // an idle process ends: the next message starts the same conversation on this model
+                if (!Chat.Busy) Chat.Stop();
+                return;
+            }
+            if (!claude && Chat == _api)
+            {
+                // the same conversation goes on with the other model
+                if (Chat.Busy) { Select(_api.Choice); return; }
+                _api.Model = m.Id;
+                _ready = false;
+                Check(true);
+                return;
+            }
+            // from Claude to another model, or back: a new chat
+            Refuse();
+            Chat.Stop();
+            Use(m);
+            Chat.Reset();
+            _cur = null;
+            _list.Children.Clear();
+            Welcome();
+            _ready = false;
+            _keyNote.Visibility = Visibility.Collapsed;
+            UpdateState();
+            Check(true);
         }
 
         void Welcome()
@@ -423,7 +622,7 @@ namespace AggioLabs.Assistant.Core
             t.SetResourceReference(TextBlock.ForegroundProperty, "Dyl.Muted");
             p.Children.Add(t);
             // the last conversation, to go on with it:
-            var last = Chat.Last();
+            var last = Core.Chat.Last();
             if (last != null)
             {
                 var resume = new Button { Content = "Resume last chat", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 10, 0, 0) };
@@ -442,12 +641,24 @@ namespace AggioLabs.Assistant.Core
         {
             if (Chat.Busy) return;
             Refuse();
+            // the model of that chat, when it is still offered (a chat of an API goes on with a
+            // model of an API, Claude Code could not resume it)
+            var id = JsonText.Text(last, "model") ?? "";
+            bool api = JsonText.Text(last, "session") == "api";
+            var m = ModelCatalog.Find(id) ?? ModelCatalog.Find("claude:" + id);
+            if (m == null || !_models.Contains(m))
+                m = api ? _models.FirstOrDefault(x => x.Provider != Provider.Claude) : _models.FirstOrDefault(x => x.Provider == Provider.Claude);
+            if (m == null) return;
+            var before = Chat;
+            Use(m);
+            if (Chat != before) before.Stop();
+            if (Chat != before || api) { _ready = false; Check(true); }
+            Select(m);
+            try { Preferences.Model = m; } catch { }
             Chat.Resume(last);
             _cur = null;
             _list.Children.Clear();
             foreach (var kv in Chat.Transcript) _list.Children.Add(Bubble(kv.Value, user: kv.Key == "user"));
-            int i = Array.FindIndex(Models, m => m.Value == Chat.Model);
-            if (i >= 0 && _model.SelectedIndex != i) _model.SelectedIndex = i;
             _status.Text = "The last chat goes on.";
             UpdateState();
             End();
