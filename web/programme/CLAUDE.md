@@ -49,6 +49,9 @@ The bubble diagram tool of Aggio Labs (*Organigramme à bulles*): one file, `ind
 ## Room types and default connections
 
 - Every room has a type (*Type de pièce* in its window, else from its name): common area (living, dining, kitchen, entrance), circulation area (passage, corridor, hall), private area (bedroom, bathroom), technical area (laundry, storage, mechanical).
+- A passage or corridor is drawn only to reach closed rooms (private, technical, dwellings): common rooms open on each other need none.
+- A private or technical room touching a circulation always has a door to it, whatever its link says (only a link to avoid keeps it closed).
+- The entrance always opens on the street, as the garage: its door on the street facade, nothing built in front of it (an exploded plan turns its wing toward the street; a core of common stairs against the street leaves the hall in front of it).
 - The type sets the connection when the diagram gives none (no link, or a link of no kind): common and circulation areas touching each other never have a wall between them (an opening), unless the link asks for a door; a private or technical room touching a circulation always has a door to it, even without a link.
 
 ## Garage and parking

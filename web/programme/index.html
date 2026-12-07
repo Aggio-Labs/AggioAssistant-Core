@@ -5028,7 +5028,7 @@ function planNameCirculation(cells, F) {
 function planCircMin(F) {
   const links = planLinks(), circ = (F.circ || []).filter((b) => b.circulation);
   return circ.reduce((a, b) => {
-    const n = F.rooms.filter((r) => links.some((l) => l.relation !== "avoid" && ((l.a === b.id && l.b === r.id) || (l.b === b.id && l.a === r.id)))).reduce((m, r) => m + (r.count || 1), 0);
+    const n = F.rooms.filter((r) => (planClosed(r) || r.vertical) && links.some((l) => l.relation !== "avoid" && ((l.a === b.id && l.b === r.id) || (l.b === b.id && l.a === r.id)))).reduce((m, r) => m + (r.count || 1), 0);
     const cw = Math.max(roomMinWidth(b) || 0, normMinWidth(circHouse() ? "hallway" : "common-corridor"));
     return a + cw * Math.max(2, 1.1 * n);
   }, 0);
@@ -5123,6 +5123,27 @@ function planFacades(cell, cells) {
     const seg = [p, q];
     if (cells.some((o) => o !== cell && planShared(seg, o.poly))) continue;
     out.push({ x0: p[0], y0: p[1], x1: q[0], y1: q[1], len: L, tx: (q[0] - p[0]) / L, ty: (q[1] - p[1]) / L });
+  }
+  return out;
+}
+// The walls of a cell that face the street (the street lies toward -y): outside, nothing built
+// between them and the street (a garage counts). Each as a facade of planFacades, with its length
+// on the street. Where the entrance's door goes, as a garage's.
+function planStreetFacades(cell, cells) {
+  const blocks = cells.filter((o) => o !== cell && !o.court && (!o.outdoor || o.garage));
+  const minY = Math.min(cell.poly.reduce((a, p) => Math.min(a, p[1]), Infinity), ...blocks.map((o) => polyBox(o.poly).y0));
+  const sgn = polyArea(cell.poly) > 0 ? 1 : -1, out = [];
+  for (let i = 0; i < cell.poly.length; i++) {
+    const p = cell.poly[i], q = cell.poly[(i + 1) % cell.poly.length], L = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    if (L < 0.9) continue;
+    const ny = (-(q[0] - p[0]) / L) * sgn; if (ny > -0.35) continue;
+    let free = 0;
+    for (const f of [0.15, 0.5, 0.85]) {
+      const x = p[0] + (q[0] - p[0]) * f; let y = p[1] + (q[1] - p[1]) * f - 0.3, clear = true;
+      for (; y > minY - 0.5 && clear; y -= 0.5) if (blocks.some((o) => pointInPoly([x, y], o.poly))) clear = false;
+      if (clear) free++;
+    }
+    if (free >= 2) out.push({ x0: p[0], y0: p[1], x1: q[0], y1: q[1], len: L * free / 3, tx: (q[0] - p[0]) / L, ty: (q[1] - p[1]) / L });
   }
   return out;
 }
@@ -5466,6 +5487,11 @@ function planBarFrame(floors, verticals) {
     if (y < 2.5) y = 0;
     // On a floor of rooms on a corridor, the core stands against the corridor, mid-depth.
     if (spineD) y = Math.max(0, spineD / 2 - cwc / 2 - core.cd);
+    // On the floor of the entrance of a building (not a house), a core of common stairs against the
+    // street leaves the entrance hall in front of it: the entrance opens on the street, never behind
+    // the stairs.
+    const ent = F0.rooms.find((r) => r.isEntrance && !r.vertical && !r.exterior && !r.unit);
+    if (ent && !circHouse() && !spineD && y < 0.5) { const e = Math.max(roomMinWidth(ent) || 0, 1.5, planArea(ent) / Math.max(1, core.cw)); if (D0 - core.cd >= e + 2.4) y = e; }
     Object.assign(core, { x0: x, y0: y, x1: Math.min(W, x + core.cw), y1: y + core.cd });
   }
   if (exits) {
@@ -5582,7 +5608,8 @@ function planBarOnce(F, frame, rnd, jitter) {
 // The circulation bubble of a floor that serves three rooms or more: a corridor with rooms on both sides.
 function planSpineBubble(F) {
   const links = planLinks(), rooms = F.rooms.filter((r) => !r.vertical);
-  const served = (b) => rooms.filter((r) => links.some((l) => l.relation !== "avoid" && ((l.a === b.id && l.b === r.id) || (l.b === b.id && l.a === r.id)))).reduce((a, r) => a + (r.count || 1), 0);
+  // Only the closed rooms (private, technical, dwellings) count: common rooms open on it without one.
+  const served = (b) => rooms.filter((r) => planClosed(r) && links.some((l) => l.relation !== "avoid" && ((l.a === b.id && l.b === r.id) || (l.b === b.id && l.a === r.id)))).reduce((a, r) => a + (r.count || 1), 0);
   // Three rooms or more on it, or two dwellings (each needs its door on it): a corridor.
   const units = (b) => rooms.filter((r) => r.unit && links.some((l) => l.relation !== "avoid" && ((l.a === b.id && l.b === r.id) || (l.b === b.id && l.a === r.id)))).reduce((a, r) => a + (r.count || 1), 0);
   const best = (F.circ || []).map((b) => ({ b, n: served(b), u: units(b) })).sort((x, y) => y.n - x.n)[0];
@@ -5755,7 +5782,9 @@ function planWings(F, frame, rnd, jitter) {
   if (!core) s = Math.max(2.4, pivot ? Math.max(pivot.minW || 0, Math.sqrt(pivot.area)) : 0, ...wingsOf(groups, 0, net).map((w) => w.d));
   // A wing whose rooms join a circulation of the diagram gets its own corridor (below), opening on the
   // hub's room: the hub then needs no hall of its own.
-  const servedBy = (g) => g.filter((it) => it.room && (F.circ || []).some((b) => linkBetween(b.id, it.room.id) >= 0)).length;
+  // Only the closed rooms (private, technical) need a corridor: the common rooms open on each other
+  // and on the circulation without one.
+  const servedBy = (g) => g.filter((it) => it.room && planClosed(it.room) && (F.circ || []).some((b) => linkBetween(b.id, it.room.id) >= 0)).length;
   const corridors = !noCirc && groups.some((g) => servedBy(g) >= 2);
   const hall = core ? (noCirc ? 0 : Wh * Dh - core.cw * core.cd) : noCirc || (corridors && pivot) ? 0 : Math.min(0.5 * budget, Math.max(0, s * s - (pivot ? pivot.area : 0)));
   const wings = wingsOf(groups, hall, net);
@@ -5769,6 +5798,16 @@ function planWings(F, frame, rnd, jitter) {
   }
   // Another shape of the same form: the groups of the first and last wings change places.
   if (planShapeOf().swap && order.length >= 2) { const t = order[0]; order[0] = order[order.length - 1]; order[order.length - 1] = t; }
+  // The entrance opens on the street (toward -y): its wing never points away from it. It takes the
+  // slot that faces the street most, the wing there taking its slot.
+  {
+    const ek = order.findIndex((wi) => wings[wi] && wings[wi].g.some((it) => it.room && it.room.isEntrance && !it.room.vertical));
+    const dir = (k) => Math.sin(slots[Math.min(k, slots.length - 1)].a);
+    if (ek >= 0 && dir(ek) > 0.3) {
+      let bk = ek; for (let k = 0; k < Math.min(order.length, slots.length); k++) if (dir(k) < dir(bk)) bk = k;
+      if (bk !== ek) { const t = order[ek]; order[ek] = order[bk]; order[bk] = t; }
+    }
+  }
   const cells = [];
   const hx = -s / 2;
   if (core) {
@@ -6122,6 +6161,7 @@ function planDoor(kind, a, b, seg, into, w) {
 }
 // Doors and openings: along the links first, then one to a hall for a room still closed.
 // A dwelling and a common stair (outside a house): never a door between them, even when linked.
+function planClosed(r) { const c = roomCategory(r); return c === "private" || c === "technical" || (!c && !!r && !!r.unit); }
 function planOpenPair(a, b) { const ca = roomCategory(a), cb = roomCategory(b); return (ca === "common" || ca === "circulation") && (cb === "common" || cb === "circulation"); }
 function planUnitStair(a, b) { return !!a && !!b && !circHouse() && ((a.unit && b.vertical) || (b.unit && a.vertical)); }
 function planDoors(cells) {
@@ -6150,14 +6190,18 @@ function planDoors(cells) {
   // or circulation areas open on each other, no wall; a private or technical room has a door to the
   // circulation it touches (one per circulation room). Never through a link that keeps them apart
   // (avoid, visual, acoustic: those pairs have a link, so they are left alone), never a dwelling.
+  // A private or technical room always has its door to a circulation it touches, whatever its link
+  // with it says (only a link to avoid keeps them closed).
   const linked = new Set(links.map((l) => [l.a, l.b].sort().join("|")));
-  const doorTo = new Set();
+  const avoid = new Set(links.filter((l) => l.relation === "avoid").map((l) => [l.a, l.b].sort().join("|")));
+  const cellOf = new Map(rooms.map((c) => [c.key, c]));
+  const doorTo = new Set(doors.flatMap((d) => { const a = cellOf.get(d.a), b = cellOf.get(d.b); return a && b && a.room && b.room ? [a.key + "|" + b.room.id, b.key + "|" + a.room.id] : []; }));
   for (const a of rooms) for (const b of rooms) {
     if (!a.room || !b.room || a.room === b.room || a.ext || b.ext || a.outdoor || b.outdoor || a.key >= b.key) continue;
-    if (linked.has([a.room.id, b.room.id].sort().join("|"))) continue;
+    const pk = [a.room.id, b.room.id].sort().join("|"); if (avoid.has(pk)) continue;
     const ca = roomCategory(a.room), cb = roomCategory(b.room); if (!ca || !cb) continue;
     const seg = planShared(a.poly, b.poly); if (!seg || seg.len < 0.9) continue;
-    if (planOpenPair(a.room, b.room)) { add(a, b, "opening", seg); continue; }
+    if (planOpenPair(a.room, b.room)) { if (!linked.has(pk)) add(a, b, "opening", seg); continue; }
     const closed = ca === "circulation" ? (cb === "private" || cb === "technical" ? b : null) : cb === "circulation" && (ca === "private" || ca === "technical") ? a : null;
     if (!closed) continue;
     const circ = closed === a ? b : a, k = closed.key + "|" + circ.room.id;
@@ -6175,7 +6219,7 @@ function planDoors(cells) {
   // Only on the floor of the entrance of the diagram: no door to the outside from an upper floor.
   const entry = rooms.find((x) => x.room && x.room.isEntrance && !x.room.vertical && !x.ext);
   if (entry) {
-    const f = planFacades(entry, cells.filter((x) => !x.court)).sort((p, q) => (p.y0 + p.y1) - (q.y0 + q.y1))[0];
+    const f = planStreetFacades(entry, cells).sort((p, q) => q.len - p.len)[0] || planFacades(entry, cells.filter((x) => !x.court)).sort((p, q) => (p.y0 + p.y1) - (q.y0 + q.y1))[0];
     if (f) doors.push(planDoor("entrance", entry, null, f, entry, 1));
   }
   return doors;
@@ -6211,7 +6255,9 @@ function planNoFacade(cells) {
       if (!blocks.some((o) => pointInPoly(pt, o.poly))) t += L; }
     return a + t; }, 0);
   // The entrance of the building (or of a house) needs a door to the outside: 1 m of exterior wall.
-  return [...by.values()].filter((parts) => free(parts) < (needsFacade(parts[0].room) ? 1.8 : 1.0)).map((parts) => parts[0]);
+  // On the street: as a garage, an entrance opens on the street, never on a side or at the back.
+  const street = (parts) => parts.reduce((a, c) => a + planStreetFacades(c, cells).reduce((t, f) => t + f.len, 0), 0);
+  return [...by.values()].filter((parts) => (needsFacade(parts[0].room) ? free(parts) < 1.8 : street(parts) < 1.0)).map((parts) => parts[0]);
 }
 function planScore(cells) {
   const byRoom = new Map();
@@ -6749,7 +6795,7 @@ function planAttempt() {
       if (!w) where.set(cl.room.id, c);
       else if (Math.hypot(c[0] - w[0], c[1] - w[1]) > tol) P.issues.push(`${cl.room.name} décalé : ${P.lv.name}`);
     }
-    for (const c of planNoFacade(P.cells)) P.issues.push(needsFacade(c.room) ? `${c.room.name} : aucun mur extérieur (${P.lv.name})` : `${c.room.name} : aucune porte sur l'extérieur (${P.lv.name})`);
+    for (const c of planNoFacade(P.cells)) P.issues.push(needsFacade(c.room) ? `${c.room.name} : aucun mur extérieur (${P.lv.name})` : `${c.room.name} : aucune porte sur la rue (${P.lv.name})`);
     // A floor is generally no larger than the one below it: a small cantilever is tolerated (5 m² and
     // 3 % of the floor), more is listed.
     const Q = (P.lv.elevation || 0) > 0 ? planBelow({ plans: best.plans }, P) : null;
