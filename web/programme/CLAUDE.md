@@ -13,7 +13,9 @@ The bubble diagram tool of Aggio Labs (*Organigramme à bulles*): one file, `ind
 
 - **The plan is generated strictly from the diagram.** If the diagram is wrong, the plan is wrong. Never add an element to the plan to make it compliant; fix the rule at the diagram level instead (the circulation rule, the models).
 - No hall, corridor or room in the plan that the diagram does not have. A space left over joins a room beside it.
-- **The plan need not be a rectangle.** A room or dwelling never swells to fill leftover space: a leftover that no room can take sensibly (the outer corners of a court ring) is left out of the building.
+- **The plan need not be a rectangle.** A room's area moves only within its tolerance (±5 % wet and technical rooms, ±10 % most rooms and dwellings, ±15 % storage, parking, commercial; editable per room) to fit the shape. What no room can take within its tolerance is left out and shown hatched light grey as *Espace disponible*.
+- **Floors need not match.** Only stairs, elevators and shafts must stack. An upper floor is generally no larger than the one below (small cantilevers tolerated, larger ones listed); the outline of the floor below shows in light grey, and the space a floor leaves under the floor above is hatched light grey (available to fill).
+- In towers, bathrooms and kitchens of stacked dwellings stack as much as possible (plumbing): the dwelling detail puts them on the corridor wall, and the typical floors are one plan.
 - **Passages and corridors in the plan are always the minimum** that joins the rooms, never the diagram's `grossFactor` estimate (that stays for the diagram's areas). No superfluous passage.
 - Circulation is a bubble without area (`circulation: true`). A floor with three rooms or more reached on their own, or **two dwellings or more**, gets a corridor bubble linked to them, to the stairs and to the entrance. A hall is never the room that reaches several dwellings.
 - Stairs and elevators are bubbles (`vertical`) on every floor they serve, never a link between floors. Their shafts have fixed dimensions (`SHAFTS`, `project.shafts`).

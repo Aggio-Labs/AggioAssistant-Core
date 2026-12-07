@@ -4805,7 +4805,8 @@ function roomPanel(s, r) {
     <div><label>Nombre</label><input data-k="count" type="number" min="1" step="1" value="${esc(r.count || 1)}"></div></div>`}
     ${r.vertical || r.circulation ? "" : `<div class="row"><div><label>Min (m²)</label><input data-k="areaMin" type="number" step="0.5" value="${esc(r.areaMin ?? "")}"></div>
     <div><label>Max (m²)</label><input data-k="areaMax" type="number" step="0.5" value="${esc(r.areaMax ?? "")}"></div>
-    <div><label>Largeur min. (m)</label><input data-k="minWidth" type="number" step="0.1" value="${esc(r.minWidth ?? "")}" placeholder="${nm ? esc(fmt(nm.minWidth)) : ""}"></div></div>${normHint}`}
+    <div><label>Largeur min. (m)</label><input data-k="minWidth" type="number" step="0.1" value="${esc(r.minWidth ?? "")}" placeholder="${nm ? esc(fmt(nm.minWidth)) : ""}"></div>
+    <div><label>Tolérance ± %</label><input data-k="tolerance" type="number" min="0" max="50" step="1" value="${esc(r.tolerance ?? "")}" placeholder="${esc(Math.round(roomTolerance({ ...r, tolerance: undefined }) * 100))}"></div></div>${normHint}`}
     <label>Zone</label><select data-k="zone"><option value="">—</option>${zones().map((z) => `<option value="${esc(z.id)}"${z.id === r.zone ? " selected" : ""}>${esc(z.name)}</option>`).join("")}</select>
     ${r.inModel ? `<p class="hint">Pièce de ${esc(roomById(r.inModel)?.name || "")} : sur aucun étage, elle détaille les logements de ce modèle.</p>` : ""}${r.vertical || r.inModel ? "" : `<label>Étage</label><select data-k="level"><option value="">—</option>${lv.map((l) => `<option value="${esc(l.id)}"${l.id === r.level ? " selected" : ""}>${esc(l.name)}</option>`).join("")}</select>`}
     ${r.vertical || r.circulation ? "" : `<label>Orientation voulue</label><div class="row">${Object.entries(DIRS).map(([k, n]) => `<label style="margin:0;color:var(--ink)"><input type="checkbox" data-o="${k}" style="width:auto"${(r.orientation || []).includes(k) ? " checked" : ""}> ${n}</label>`).join("")}</div>
@@ -5294,8 +5295,42 @@ function planExitCells(F, exits) {
 // no room was given, joins the rooms beside it, cut where they meet it, as parts of them: never a
 // corridor the rooms do not need. A room grows so by a third at most, the rest going to the largest
 // room beside it (a roof floor's excess is roof, planBar).
+// The latitude a room's area has on the plan, to fit the shape (a fraction, ±): 5 % for the wet and
+// technical rooms (kitchen, bathroom, laundry, chute, mechanical: their size is set by what they hold),
+// 15 % for the rooms that take any size (storage, parking, commercial, bike room, garage), 10 % for the
+// others (dwellings, bedrooms, living rooms). A room's own *Tolérance* (r.tolerance, %) wins.
+const TOLERANCE_TIGHT = /cuisine|kitchen|salle de bain|bain|bathroom|salle d'eau|powder|toilette|wc|buanderie|laundry|chute|d[ée]chets|waste|m[ée]canique|mechanical|[ée]lectrique|electrical|technique/i;
+const TOLERANCE_LOOSE = /rangement|storage|casier|locker|stationnement|parking|garage|commerc|v[ée]lo|bike|entrep[ôo]t|d[ée]p[ôo]t/i;
+function roomTolerance(r) {
+  if (!r) return 0.1;
+  if (isFinite(r.tolerance)) return Math.max(0, Math.min(50, r.tolerance)) / 100;
+  if (r.unit) return 0.1;
+  return TOLERANCE_TIGHT.test(r.name) ? 0.05 : TOLERANCE_LOOSE.test(r.name) ? 0.15 : 0.1;
+}
+// Whether a rectangle has a side on the outside of the building (nothing built nor open court beyond it).
+function planOnEdge(r, cells, others) {
+  const pts = [[r.x + r.w / 2, r.y - 0.3], [r.x + r.w / 2, r.y + r.h + 0.3], [r.x - 0.3, r.y + r.h / 2], [r.x + r.w + 0.3, r.y + r.h / 2]];
+  return pts.some((pt) => !cells.some((c) => !c.spare && pointInPoly(pt, c.poly)) && !others.some((o) => o !== r && pt[0] > o.x && pt[0] < o.x + o.w && pt[1] > o.y && pt[1] < o.y + o.h));
+}
+// A band of rooms cut in one row fits its rooms, not the other way round: when its area is off their
+// own by more than their tolerance (weighted by area), its outer edge moves (out or in) until it is at
+// that tolerance, never shallower than the rooms' minimum width. The plan is then no longer a perfect
+// rectangle: a facade steps where a band is deeper, rather than a room swelling or shrinking.
+function planFitDepth(rect, its, outer) {
+  const A = its.reduce((a, it) => a + it.area, 0); if (!A) return rect;
+  const tol = its.reduce((a, it) => a + it.area * roomTolerance(it.room), 0) / A;
+  const along = outer === "top" || outer === "bottom", len = along ? rect.w : rect.h, dep = along ? rect.h : rect.w;
+  const sc = (len * dep) / A;
+  if (sc <= 1 + tol && sc >= 1 - tol) return rect;
+  const minD = Math.max(2.4, ...its.map((it) => (it.minW || 0) + 0.1));
+  const nd = Math.min(dep, Math.max(minD, (A * (sc > 1 ? 1 + tol : 1 - tol)) / len)), dd = nd - dep;
+  if (Math.abs(dd) < 0.05) return rect;
+  return outer === "top" ? { ...rect, y: rect.y - dd, h: nd } : outer === "bottom" ? { ...rect, h: nd } : outer === "left" ? { ...rect, x: rect.x - dd, w: nd } : { ...rect, w: nd };
+}
 function planJoinBlind(cells, blind) {
-  const grown = new Map();
+  const grown = new Map(), haveMap = new Map();
+  for (const c of cells) if (c.room) { const k = (c.key.match(/^.*?#\d+/) || [c.key.split("-x")[0]])[0]; haveMap.set(k, (haveMap.get(k) || 0) + Math.abs(polyArea(c.poly))); }
+  const have = (k) => haveMap.get(k) || 0;
   for (const b of blind) {
     const along = b.w >= b.h, lo = along ? b.x : b.y, hi = along ? b.x + b.w : b.y + b.h;
     const nb = [];
@@ -5315,9 +5350,19 @@ function planJoinBlind(cells, blind) {
     for (const { n, s, e } of pieces) {
       if (e - s < 0.05) continue;
       const r = along ? { x: s, y: b.y, w: e - s, h: b.h } : { x: b.x, y: s, w: b.w, h: e - s };
-      // A room grows by a third at most; past that the piece goes to the largest room beside it.
-      const a = r.w * r.h, keyOf = (o) => (o.key.match(/^.*?#\d+/) || [o.key.split("-x")[0]])[0], over = (o) => (grown.get(keyOf(o)) || 0) + a > (o.room.area || 1) / 3;
-      const o = over(n.o) ? [...nb].sort((p, q) => (q.o.room.area || 0) - (p.o.room.area || 0))[0].o : n.o;
+      // A room grows within its tolerance only (roomTolerance); past it the piece goes to the room beside
+      // it with the most latitude left. When none has enough, a piece on the outside of the building is
+      // left out (the plan need not be a rectangle); inside it, it joins the one with the most latitude.
+      const a = r.w * r.h, keyOf = (o) => (o.key.match(/^.*?#\d+/) || [o.key.split("-x")[0]])[0];
+      // Its latitude: its area with its tolerance less what it has (a room short of its area takes more).
+      const left = (o) => planArea(o.room) * (1 + roomTolerance(o.room)) - have(keyOf(o)) - (grown.get(keyOf(o)) || 0);
+      let o = left(n.o) >= a ? n.o : ([...nb].filter((p) => left(p.o) >= a).sort((p, q) => left(q.o) - left(p.o))[0] || {}).o;
+      if (!o) {
+        // Left out on the outside of the building: drawn hatched light grey, the space available to
+        // fill the floor (no room of the diagram takes it).
+        if (planOnEdge(r, cells, blind)) { cells.push({ room: null, key: "spare-" + cells.length, name: "Espace disponible", area: 0, court: true, spare: true, poly: rectPoly(r.x, r.y, r.w, r.h) }); continue; }
+        o = [...nb].sort((p, q) => left(q.o) - left(p.o))[0].o;
+      }
       grown.set(keyOf(o), (grown.get(keyOf(o)) || 0) + a);
       cells.push({ ...o, key: o.key + "-x" + cells.length, ext: true, poly: rectPoly(r.x, r.y, r.w, r.h) });
     }
@@ -5497,7 +5542,20 @@ function planBarOnce(F, frame, rnd, jitter) {
     for (const it of [...colItems[i]].sort((x, y) => x.mt - y.mt)) { const a = it.area * scale; while (j < c.idx.length - 1 && c2 + a / 2 > lim) { j++; lim += free[c.idx[j]].w * free[c.idx[j]].h; } groups[c.idx[j]].push(it); c2 += a; }
   });
   const cells = [], voids = [];
-  free.forEach((r, i) => { if (groups[i].length) planSlice(r, groups[i], rnd, cells); else voids.push(r); });
+  // A space far larger than its rooms (past their tolerance) keeps only what they need, on the side of
+  // the core; the rest is left over, for a room beside it that lacks area (planJoinBlind) or left out.
+  const cx = core ? (core.x0 + core.x1) / 2 : X0 + W / 2, cy = core ? core.y0 + core.cd / 2 : Y0 + D / 2;
+  free.forEach((r, i) => {
+    if (!groups[i].length) { voids.push(r); return; }
+    const A = groups[i].reduce((a, it) => a + it.area, 0), tol = groups[i].reduce((a, it) => a + it.area * roomTolerance(it.room), 0) / (A || 1);
+    let q = r;
+    if (r.w * r.h > A * (1 + tol) + 1) {
+      const keep = A * (1 + tol), minW = Math.max(1.2, ...groups[i].map((it) => it.minW || 0));
+      if (r.w >= r.h && keep / r.h >= minW) { const w = keep / r.h, left = Math.abs(r.x - cx) < Math.abs(r.x + r.w - cx); q = { ...r, w, x: left ? r.x : r.x + r.w - w }; voids.push(left ? { ...r, x: r.x + w, w: r.w - w } : { ...r, w: r.w - w }); }
+      else if (r.h > r.w && keep / r.w >= minW) { const h = keep / r.w, top = Math.abs(r.y - cy) < Math.abs(r.y + r.h - cy); q = { ...r, h, y: top ? r.y : r.y + r.h - h }; voids.push(top ? { ...r, y: r.y + h, h: r.h - h } : { ...r, h: r.h - h }); }
+    }
+    planSlice(q, groups[i], rnd, cells);
+  });
   if (!planNoCirc(F)) planLandings(cells, voids, blocks, normMinWidth(circHouse() ? "hallway" : "common-corridor"));
   if (core) cells.push(...planCoreCells(F, core, core.x0, core.y0));
   cells.push(...planExitCells(F, exits));
@@ -5575,7 +5633,7 @@ function planSpine(F, frame, W, D, rnd, jitter, X0 = 0, Y0 = 0) {
     const sc = c.reduce((a, b) => a + b, 0) / (its.reduce((a, it) => a + it.area, 0) || 1);
     let a0 = 0, j = 0, end = c[0] || 0;
     for (const it of its) { const m = a0 + (it.area * sc) / 2; while (j < list.length - 1 && m > end) end += c[++j]; groups[j].push(it); a0 += it.area * sc; }
-    list.forEach((r, i) => { if (groups[i].length) planSlice(r, groups[i], rnd, cells, k ? "start" : "end"); else blind.push(r); });
+    list.forEach((r, i) => { if (groups[i].length) planSlice(planFitDepth(r, groups[i], k ? "bottom" : "top"), groups[i], rnd, cells, k ? "start" : "end"); else blind.push(r); });
   });
   if (core) cells.push(...planCoreCells(F, core, core.x0, core.y0));
   cells.push(...planExitCells(F, exits));
@@ -5887,17 +5945,21 @@ function planRing(F, frame, rnd, jitter) {
       // width on the corridor, the space behind it joining its neighbour. A band along y is cut as its
       // mirror along x, then turned back.
       const ax = b.dir[1] === "x", inner = isU ? (ax ? "start" : b.x < W / 2 ? "end" : "start") : ax ? (b.y < D / 2 ? "end" : "start") : (b.x < W / 2 ? "end" : "start");
-      if (ax) planSlice(b, its, rnd, cells, inner);
+      // Its outer edge, opposite the corridor, moves to fit its rooms (planFitDepth).
+      const bf = planFitDepth(b, its, ax ? (inner === "end" ? "top" : "bottom") : (inner === "end" ? "left" : "right"));
+      if (ax) planSlice(bf, its, rnd, cells, inner);
       else {
         const tmp = [];
-        planSlice({ x: b.y, y: b.x, w: b.h, h: b.w }, its.map((it) => ({ ...it, mu: it.mt, mt: it.mu })), rnd, tmp, inner);
+        planSlice({ x: bf.y, y: bf.x, w: bf.h, h: bf.w }, its.map((it) => ({ ...it, mu: it.mt, mt: it.mu })), rnd, tmp, inner);
         for (const c of tmp) cells.push({ ...c, mu: c.mt, mt: c.mu, poly: c.poly.map(([x, y]) => [y, x]) });
       }
     } else if (its.length) planSlice(b, its, rnd, cells);
     else cells.push({ room: null, key: "ring-" + i, name: "Circulation", area: b.w * b.h, poly: rectPoly(b.x, b.y, b.w, b.h) });
   });
   corridor.filter((r) => r.w > 0.05 && r.h > 0.05).forEach((r, i) => cells.push({ room: null, key: "ring-corridor-" + i, name: "Circulation", area: r.w * r.h, poly: rectPoly(r.x, r.y, r.w, r.h) }));
-  if (corners.length && !cw) planJoinBlind(cells, corners);
+  // The corners join a room beside them within its tolerance only; a band whose depth moved leaves
+  // them out (they would no longer meet it).
+  if (corners.length) planJoinBlind(cells, corners);
   if (core) {
     // With a ring corridor the core stands on the outer facade, its hall between it and the corridor
     // (no hall wider than the core in front of it); without, on the court side, its hall on the street.
@@ -6535,6 +6597,20 @@ function planAttempt() {
       else if (Math.hypot(c[0] - w[0], c[1] - w[1]) > tol) P.issues.push(`${cl.room.name} décalé : ${P.lv.name}`);
     }
     for (const c of planNoFacade(P.cells)) P.issues.push(`${c.room.name} : aucun mur extérieur (${P.lv.name})`);
+    // A floor is generally no larger than the one below it: a small cantilever is tolerated (5 m² and
+    // 3 % of the floor), more is listed.
+    const Q = (P.lv.elevation || 0) > 0 ? planBelow({ plans: best.plans }, P) : null;
+    if (Q && (Q.lv.elevation || 0) >= 0) {
+      const mine = P.cells.filter((c) => !c.court && !c.outdoor), under = Q.cells.filter((c) => !c.court && !c.outdoor);
+      const bb = mine.reduce((b, c) => { const x = polyBox(c.poly); return { x0: Math.min(b.x0, x.x0), y0: Math.min(b.y0, x.y0), x1: Math.max(b.x1, x.x1), y1: Math.max(b.y1, x.y1) }; }, { x0: 1e9, y0: 1e9, x1: -1e9, y1: -1e9 });
+      let n = 0, out = 0;
+      for (let x = bb.x0 + 0.25; x < bb.x1; x += 0.5) for (let y = bb.y0 + 0.25; y < bb.y1; y += 0.5) {
+        if (!mine.some((c) => pointInPoly([x, y], c.poly))) continue;
+        n++; if (!under.some((c) => pointInPoly([x, y], c.poly))) out++;
+      }
+      const A = out * 0.25;
+      if (A > 5 && out > n * 0.03) P.issues.push(`Porte-à-faux de ${fmt(A)} m² au-dessus de ${Q.lv.name} (espace disponible hachuré sur ${Q.lv.name}) : ${P.lv.name}`);
+    }
     // Rooms under the minimum width or area of their kind: grown and made again by planAll.
     P.viol = [];
     // A room in several parts (a hub room around a core) is measured by its largest.
@@ -6686,6 +6762,22 @@ function planCellTotal(cl, cells) {
   if (!cl.room || cl.room.circulation) return Math.abs(polyArea(cl.poly));
   return cells.filter((o) => o === cl || (o.ext && o.room === cl.room && o.key.startsWith(cl.key + "-"))).reduce((a, o) => a + Math.abs(polyArea(o.poly)), 0);
 }
+// What the floor above covers that a floor does not (its rooms short of the floors above): the space
+// available to fill it, as rectangles (from the boxes of the cells), drawn hatched on that floor.
+function planSpareUnder(B, Q) {
+  if ((Q.lv.elevation || 0) < 0) return [];
+  const P = B.plans.find((X) => X !== Q && (X.lv.elevation || 0) > 0 && planBelow(B, X) === Q);
+  if (!P) return [];
+  const box = (c) => { const b = polyBox(c.poly); return { x: b.x0, y: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0 }; };
+  const holes = Q.cells.filter((c) => !c.outdoor && !(c.court && !c.spare)).map(box);
+  return P.cells.filter((c) => !c.court && !c.outdoor).flatMap((c) => rectMinus(box(c), holes)).filter((r) => r.w > 0.5 && r.h > 0.5 && r.w * r.h > 1);
+}
+// The floor just below a plan (the highest one under it), or none.
+function planBelow(B, P) {
+  const e = P.lv.elevation || 0, idx = doc.levels.findIndex((l) => l.id === P.lv.id);
+  const below = B.plans.filter((Q) => Q !== P && ((Q.lv.elevation || 0) < e || ((Q.lv.elevation || 0) === e && doc.levels.findIndex((l) => l.id === Q.lv.id) < idx)));
+  return below.sort((p, q) => (q.lv.elevation || 0) - (p.lv.elevation || 0) || doc.levels.findIndex((l) => l.id === q.lv.id) - doc.levels.findIndex((l) => l.id === p.lv.id))[0] || null;
+}
 function planSvgText(B, opts = {}) {
   const lot = planLotOf(B), sc = 20, ink = "#1d232b", gapM = 6;
   const boxes = B.shown.map((P) => {
@@ -6700,7 +6792,19 @@ function planSvgText(B, opts = {}) {
   B.shown.forEach((P, i) => {
     const bx = boxes[i], X0 = ox, g = [];
     g.push(`<text x="${X0}" y="18" font-size="14" font-weight="600" fill="${ink}">${esc(P.lv.name)}${P.lv.count > 1 ? " ×" + P.lv.count : ""} · ${fmt(P.W)} × ${fmt(P.D)} m</text>`);
-    for (const r of P.cells) g.push(r.court
+    // The floor below, its outline in light grey: each of its cells stroked wide, then filled white,
+    // leaves only the outer edge.
+    const under = planBelow(B, P);
+    if (under) {
+      const built = under.cells.filter((c) => !c.court && !c.outdoor);
+      for (const c of built) g.push(`<polygon points="${pts(c.poly, X0, bx)}" fill="#ced4da" stroke="#ced4da" stroke-width="3" stroke-linejoin="round"/>`);
+      for (const c of built) g.push(`<polygon points="${pts(c.poly, X0, bx)}" fill="#ffffff" stroke="none"/>`);
+    }
+    // Under the floor above, what this floor leaves empty: hatched light grey, the space available.
+    for (const r of planSpareUnder(B, P)) g.push(`<polygon points="${pts(rectPoly(r.x, r.y, r.w, r.h), X0, bx)}" fill="url(#planSpare)" stroke="none"/>`);
+    for (const r of P.cells) g.push(r.spare
+      ? `<polygon points="${pts(r.poly, X0, bx)}" fill="url(#planSpare)" stroke="#adb5bd" stroke-width="1" stroke-dasharray="4 3"/>`
+      : r.court
       ? `<polygon points="${pts(r.poly, X0, bx)}" fill="#d3f9d8" fill-opacity="0.6" stroke="none"/>`
       : r.detail ? `<polygon points="${pts(r.poly, X0, bx)}" fill="${r.passage ? "#f1f3f5" : r.entry ? ENTRY_COLOR : "none"}" fill-opacity="${r.entry ? 0.55 : 1}" stroke="${ink}" stroke-width="0.8" stroke-linejoin="round"/>`
       : r.outdoor ? `<polygon points="${pts(r.poly, X0, bx)}" fill="${planColor(r)}" fill-opacity="0.15" stroke="${ink}" stroke-width="1" stroke-dasharray="5 3" stroke-linejoin="round"/>`
@@ -6735,6 +6839,7 @@ function planSvgText(B, opts = {}) {
       const top = py - ((lines.length - 1) * fs) / 2 - fs * 0.3;
       lines.forEach((t, k) => g.push(`<text x="${px.toFixed(1)}" y="${(top + k * fs).toFixed(1)}" text-anchor="middle" font-size="${fs.toFixed(1)}" font-weight="600" fill="${ink}">${esc(t)}</text>`));
       if (r.room) g.push(`<text x="${px.toFixed(1)}" y="${(top + lines.length * fs).toFixed(1)}" text-anchor="middle" font-size="${(fs - 1.5).toFixed(1)}" fill="#495057">${fmt(planCellTotal(r, P.cells))} m²</text>`);
+      else if (r.spare) g.push(`<text x="${px.toFixed(1)}" y="${(top + lines.length * fs).toFixed(1)}" text-anchor="middle" font-size="${(fs - 1.5).toFixed(1)}" fill="#868e96">${fmt(Math.abs(polyArea(r.poly)))} m²</text>`);
     }
     const h = (bx.y1 - bx.y0) * sc + 30;
     g.push(`<line x1="${X0}" y1="${h + 8}" x2="${X0 + (bx.x1 - bx.x0) * sc}" y2="${h + 8}" stroke="#adb5bd" stroke-width="5"/><text x="${X0 + ((bx.x1 - bx.x0) * sc) / 2}" y="${h + 26}" text-anchor="middle" font-size="11" fill="#868e96">RUE</text>`);
@@ -6751,7 +6856,7 @@ function planSvgText(B, opts = {}) {
   const extra = `<g transform="translate(0,${H - 22})"><line x1="0" y1="0" x2="${tens}" y2="0" stroke="${ink}" stroke-width="2"/><line x1="0" y1="-4" x2="0" y2="4" stroke="${ink}"/><line x1="${tens / 2}" y1="-3" x2="${tens / 2}" y2="3" stroke="${ink}"/><line x1="${tens}" y1="-4" x2="${tens}" y2="4" stroke="${ink}"/><text x="${tens + 6}" y="4" font-size="11" fill="${ink}">10 m</text></g>` +
     `<g transform="translate(${Wpx - 20},50) rotate(${deg.toFixed(1)})"><path d="M0,-16 L6,8 L0,3 L-6,8 Z" fill="${ink}"/><text y="-20" text-anchor="middle" font-size="11" font-weight="700" fill="${ink}" transform="rotate(${(-deg).toFixed(1)},0,-24)">N</text></g>`;
   const attrs = opts.export ? `width="${Wpx.toFixed(0)}" height="${H.toFixed(0)}"` : `width="100%" height="100%" preserveAspectRatio="xMidYMid meet"`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" ${attrs} viewBox="-10 0 ${(Wpx + 20).toFixed(0)} ${H.toFixed(0)}" font-family="Segoe UI, Arial, sans-serif"><rect x="-10" y="0" width="${(Wpx + 20).toFixed(0)}" height="${H.toFixed(0)}" fill="#ffffff"/>${parts.join("")}${extra}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" ${attrs} viewBox="-10 0 ${(Wpx + 20).toFixed(0)} ${H.toFixed(0)}" font-family="Segoe UI, Arial, sans-serif"><rect x="-10" y="0" width="${(Wpx + 20).toFixed(0)}" height="${H.toFixed(0)}" fill="#ffffff"/><defs><pattern id="planSpare" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="#f1f3f5"/><line x1="0" y1="0" x2="0" y2="8" stroke="#ced4da" stroke-width="2"/></pattern></defs>${parts.join("")}${extra}</svg>`;
 }
 // The plan in metres, as kept in the programme (plans) and read by a plug-in.
 function planRecord(B) {
