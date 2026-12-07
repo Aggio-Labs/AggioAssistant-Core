@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AggioAssistant - Programme</title>
+<title>Aggio Labs - Organigramme à bulles</title>
 <style>
 :root {
   --bg: #f6f7f9; --panel: #ffffff; --ink: #1d232b; --muted: #6b7480; --line: #d9dde3;
@@ -78,7 +78,13 @@ body:not(.on-diagram) #tools { display: none; }
 .tpls { display: grid; gap: 6px; }
 .tpl { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 9px 10px; white-space: normal; }
 .tpl:hover { border-color: var(--accent); }
-#newDlg { width: min(460px, 92vw); max-height: 86vh; overflow-y: auto; }
+#newDlg { width: min(520px, 92vw); max-height: 86vh; overflow-y: auto; }
+.projlist { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
+.prow { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.prow:hover { border-color: var(--accent); }
+.prow.cur { border-color: var(--accent); }
+.prow div { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.prow button { flex: 0 0 auto; }
 .row { display: flex; gap: 6px; }
 .row > * { flex: 1; }
 .req { display: grid; grid-template-columns: 1fr 90px 22px; gap: 4px; margin-bottom: 4px; }
@@ -164,7 +170,7 @@ dialog textarea { height: 50vh; font-family: Consolas, monospace; font-size: 12p
 <body class="on-diagram">
 <div id="app">
   <header>
-    <h1>AggioAssistant · Programme</h1>
+    <h1 id="appTitle">Aggio Labs - Organigramme à bulles</h1>
     <div class="tabs">
       <button data-view="projectView">Projet</button>
       <button data-view="diagram" class="on">Diagramme</button>
@@ -227,12 +233,13 @@ dialog textarea { height: 50vh; font-family: Consolas, monospace; font-size: 12p
 <div id="addMenu" class="menu" role="menu"></div>
 <div id="levelMenu" class="menu" role="menu"></div>
 <dialog id="newDlg">
-  <h2 style="margin-top:0;font-size:14px">Nouveau projet</h2>
+  <h2 id="newTitle" style="margin-top:0;font-size:14px">Projets</h2>
   <div class="panel" id="newBody"></div>
   <div class="row" style="justify-content:flex-end;margin-top:10px"><button id="newClose" style="flex:0">Fermer</button></div>
 </dialog>
 <div id="fileMenu" class="menu" role="menu">
-  <button id="bNew" role="menuitem">Nouveau</button>
+  <button id="bProjects" role="menuitem">Projets…</button>
+  <button id="bNew" role="menuitem">Nouveau projet</button>
   <button id="bExample" role="menuitem">Exemple</button>
   <button id="bImport" role="menuitem">Ouvrir…</button>
   <button id="bExport" role="menuitem">Enregistrer</button>
@@ -263,6 +270,8 @@ const STORE = "aggioassistant.programme";
 // Language of the interface and of the names the templates give. English is the primary language;
 // the interface is still in French only, so the templates speak French until it gets its English version.
 const LANG = "fr";
+// The name of the window, in the language of the interface.
+const APP_TITLE = { en: "Aggio Labs - Bubble Diagram", fr: "Aggio Labs - Organigramme à bulles" };
 // A value given in both languages ({ en, fr }) becomes the text of LANG, at any depth.
 function tr(v) {
   if (Array.isArray(v)) return v.map(tr);
@@ -3789,16 +3798,45 @@ function problems() {
   if (buildingRooms().length && !buildingRooms().some((r) => r.isEntrance)) out.push({ text: "Aucune pièce n'est marquée comme entrée." });
   return out.concat(siteProblems());
 }
+// ---------- projects ----------
+// Every project is kept in this browser: its programme under STORE.p.<id>, the list of projects (name,
+// type, last change) under STORE.projects, the one open under STORE.current. A programme loaded
+// without a project (the example at the first start) becomes one at its first change.
+let curProject = null;
+function projectsList() { try { return JSON.parse(localStorage.getItem(STORE + ".projects") || "[]") || []; } catch (e) { return []; } }
+function projectsWrite(list) { try { localStorage.setItem(STORE + ".projects", JSON.stringify(list)); } catch (e) { /* nothing */ } }
+function projectRead(id) { try { return JSON.parse(localStorage.getItem(STORE + ".p." + id) || "null"); } catch (e) { return null; } }
+function projectStore(json, edited) {
+  if (!curProject && !edited) return;
+  if (!curProject) curProject = "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  try { localStorage.setItem(STORE + ".p." + curProject, json); localStorage.setItem(STORE + ".current", curProject); } catch (e) { /* storage refused: nothing */ }
+  const list = projectsList(), old = list.find((x) => x.id === curProject);
+  const entry = { id: curProject, name: doc.project.name || "Sans nom", type: doc.project.type || DEFAULT_TYPE, updated: edited || !old ? new Date().toISOString() : old.updated };
+  projectsWrite([entry, ...list.filter((x) => x.id !== curProject)].sort((a, b) => (b.updated || "").localeCompare(a.updated || "")));
+}
+// A new project (a template, an empty programme, the example, a file opened): its own entry, its own undo.
+function projectBegin() { curProject = "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); undoStack = []; lastSaved = null; }
+function projectOpen(id) {
+  const d = projectRead(id); if (!d) return;
+  curProject = id; undoStack = []; lastSaved = null; curLevel = "*";
+  closeStart(); load(d); showView("diagram");
+}
+function projectDelete(id) {
+  if (id === curProject) return;
+  try { localStorage.removeItem(STORE + ".p." + id); } catch (e) { /* nothing */ }
+  projectsWrite(projectsList().filter((x) => x.id !== id));
+}
 // Undo: the programme as it was before each of the last 20 changes (every change is saved, so the
 // previous saved state is what one change takes back).
 const HISTORY_MAX = 20;
 let undoStack = [], lastSaved = null;
 function save() {
-  const json = JSON.stringify(doc);
+  const json = JSON.stringify(doc), edited = json !== lastSaved;
   if (lastSaved !== null && json !== lastSaved) { undoStack.push(lastSaved); if (undoStack.length > HISTORY_MAX) undoStack.shift(); }
+  const lastSavedBefore = lastSaved;
   lastSaved = json;
   const bu = document.getElementById("bUndo"); if (bu) { bu.disabled = !undoStack.length; bu.title = `Annuler la dernière action (Ctrl+Z) : ${undoStack.length} sur ${HISTORY_MAX} au plus`; }
-  try { localStorage.setItem(STORE, json); } catch (e) { /* storage refused: nothing */ }
+  projectStore(json, edited && lastSavedBefore !== null);
   // In the palette (WebView2), the plug-in gets the programme at each change.
   if (window.chrome && window.chrome.webview) window.chrome.webview.postMessage({ type: "programme", programme: doc });
 }
@@ -4381,12 +4419,14 @@ function useTemplate(id) {
   const p = tr(clone(t.programme));
   const entry = p.rooms.find((r) => r.isEntrance && r.level);
   curLevel = entry ? entry.level : "*";
-  win = null; if ($("newDlg").open) $("newDlg").close();
+  win = null; closeStart();
+  projectBegin(); undo = null;
   load(p, false);
-  const mid = undoStack.length; typicalModels(); render(); fitView(); save(); undoStack.splice(mid, 1);   // one change to undo, not two
-  showView("diagram");
-  toast(`Modèle « ${tr(t.name)} »`);
-  if (!undo) $("toastUndo").hidden = true;
+  typicalModels(); render(); save(); undoStack = [];   // the project starts here: nothing to undo
+  // A new project opens on its Projet tab, the diagram framed behind it.
+  showView("diagram"); fitView(); showView("projectView");
+  toast(`Nouveau projet : modèle « ${tr(t.name)} »`);
+  $("toastUndo").hidden = true;
 }
 function setProjectType(type) {
   const was = GROSS_FACTORS[doc.project.type];
@@ -4396,11 +4436,11 @@ function setProjectType(type) {
   changed();
 }
 function newProject(type) {
-  undo = doc.rooms.length ? clone(doc) : null;
+  undo = null; closeStart(); projectBegin();
   curLevel = "*";
   load({ format: FORMAT, project: { name: "Nouveau programme", type, streetSide: "south", grossFactor: GROSS_FACTORS[type] || 1.15 }, zones: typeZones(type),
     levels: [{ id: "rdc", name: "Rez-de-chaussée", elevation: 0 }], rooms: [], links: [] });
-  if (undo) toast("Nouveau programme");
+  showView("projectView");
 }
 // The rooms + Piece offers for the type of the project.
 // Circulation offered by type: a passage in a dwelling, a common corridor in a multi-unit building.
@@ -4533,14 +4573,13 @@ function projectPanel(s) {
   const p = doc.project;
   s.innerHTML = `<section><h2>Projet</h2>
     <label>Nom</label><input data-p="name" value="${esc(p.name)}">
-    <label>Type de projet</label>${typePicker(p.type || DEFAULT_TYPE)}
+    <p class="hint">Type de projet : ${esc(tr((PROJECT_TYPES[p.type] || PROJECT_TYPES[DEFAULT_TYPE]).name))}, choisi à la création du projet</p>
     <div class="row"><div><label>Côté rue</label><select data-p="streetSide"><option value="">—</option>${opt(DIRS, p.streetSide)}</select></div>
     <div><label>Nord (°)</label><input data-p="northAngle" type="number" step="5" value="${esc(p.northAngle ?? 0)}"></div></div>
     <label>Coefficient brut / net</label><input data-p="grossFactor" type="number" step="0.01" min="1" value="${esc(p.grossFactor ?? 1.15)}">
     <label style="color:var(--ink)"><input type="checkbox" id="autoCirc" style="width:auto"${p.autoCirculation === false ? "" : " checked"}> Ajouter passages et corridors</label>
     <p class="hint">Sur chaque étage où 3 pièces ou plus (2 logements ou plus) doivent être desservies chacune.</p>
-    <h2 class="sub">Partir d'un modèle</h2>
-    ${templateCards(p.type || DEFAULT_TYPE)}</section>
+</section>
     <section><h2>Site</h2>
     ${sitePanel()}</section>
     <section><h2>Étages</h2>
@@ -4570,7 +4609,6 @@ function projectPanel(s) {
     <p class="hint">Double-clic (ou double appui) sur le fond : nouvelle pièce. Glisser une pièce : la déplacer. <b>Appui long</b> sur une pièce : tirer un lien jusqu'à une autre, du dernier type utilisé ; toucher le lien ensuite pour changer son type. <b>Double-clic</b> (double appui) ou <b>clic droit</b> sur une pièce : sa fenêtre de détails, avec Supprimer. Glisser le fond : déplacer la vue ; molette ou deux doigts : zoom. Suppr : effacer.</p></section>`;
   renderProblems();
   s.querySelector("#addLevel").onclick = () => addLevel();
-  bindTypePicker(s, (t) => setProjectType(t));
   s.querySelectorAll("[data-site]").forEach((i) => i.addEventListener("change", () => {
     const site = doc.site = doc.site || {}, k = i.dataset.site;
     const v = i.type === "checkbox" ? i.checked || undefined : i.type === "number" ? (i.value === "" ? undefined : num(i.value)) : i.value || undefined;
@@ -4579,7 +4617,6 @@ function projectPanel(s) {
     s.querySelector("#siteCalc").innerHTML = siteCalcHtml();
     changed(false);
   }));
-  bindTemplateCards(s);
   s.querySelectorAll("[data-lvl]").forEach((i) => i.addEventListener("change", () => {
     const l = doc.levels[+i.dataset.lvl], f = i.dataset.f;
     l[f] = i.type === "number" ? num(i.value) : i.value;
@@ -6867,12 +6904,13 @@ document.addEventListener("keydown", (e) => {
 });
 
 // ---------- toolbar ----------
-$("bNew").onclick = () => { newType = doc.project.type || DEFAULT_TYPE; renderNew(); $("newDlg").showModal(); };
-$("bExample").onclick = () => load(clone(EXAMPLE));
+$("bProjects").onclick = () => openStart("list");
+$("bNew").onclick = () => openStart("new");
+$("bExample").onclick = () => { closeStart(); projectBegin(); curLevel = "*"; load(clone(EXAMPLE)); showView("diagram"); };
 $("bImport").onclick = () => $("file").click();
 $("file").onchange = async (e) => {
   const f = e.target.files[0]; if (!f) return;
-  try { load(JSON.parse(await f.text())); } catch (err) { openJson(await f.text(), "Ouverture impossible : " + err.message); }
+  try { const d = JSON.parse(await f.text()); closeStart(); projectBegin(); curLevel = "*"; load(d); showView("diagram"); } catch (err) { openJson(await f.text(), "Ouverture impossible : " + err.message); }
   e.target.value = "";
 };
 $("bExport").onclick = () => {
@@ -6923,17 +6961,40 @@ $("lvBtn").onclick = () => openLevelMenu($("lvBtn"), false);
 $("planLvBtn").onclick = () => openLevelMenu($("planLvBtn"), true);
 $("fileMenu").addEventListener("click", (e) => { if (e.target.closest("button")) closeMenus(); });
 document.addEventListener("pointerdown", (e) => { if (!e.target.closest(".menu, #bFile, #bAdd, .lvbtn")) closeMenus(); }, true);
-// Nouveau: the type of project, then a template or an empty programme.
-let newType = DEFAULT_TYPE;
-function renderNew() {
+// The start window: the projects of this browser, most recent first (open, delete), and a new
+// project: its type, then a template or an empty programme, before its Projet tab. Shown at start
+// and by Fichier > Projets / Nouveau projet.
+let newType = DEFAULT_TYPE, startMode = "list";
+function closeStart() { if ($("newDlg").open) $("newDlg").close(); }
+function openStart(mode) { startMode = mode; if (mode === "new") newType = DEFAULT_TYPE; renderStart(); if (!$("newDlg").open) $("newDlg").showModal(); }
+function renderStart() {
   const b = $("newBody");
-  b.innerHTML = `<label>Type de projet</label>${typePicker(newType)}<label>Partir d'un modèle</label>${templateCards(newType)}
-    <button id="newEmpty" style="margin-top:8px">Programme vide</button>`;
-  bindTypePicker(b, (t) => { newType = t; renderNew(); });
-  bindTemplateCards(b, () => $("newDlg").close());
-  $("newEmpty").onclick = () => { $("newDlg").close(); newProject(newType); };
+  if (startMode === "new") {
+    $("newTitle").textContent = "Nouveau projet";
+    b.innerHTML = `<button id="stBack" style="margin-bottom:8px">← Projets</button><label>Type de projet</label>${typePicker(newType)}<label>Partir d'un modèle</label>${templateCards(newType)}
+      <button id="newEmpty" style="margin-top:8px">Programme vide</button>`;
+    bindTypePicker(b, (t) => { newType = t; renderStart(); });
+    bindTemplateCards(b);
+    $("newEmpty").onclick = () => newProject(newType);
+    $("stBack").onclick = () => { startMode = "list"; renderStart(); };
+    return;
+  }
+  $("newTitle").textContent = "Projets";
+  const list = projectsList(), when = (d) => { try { return new Date(d).toLocaleString("fr-CA", { dateStyle: "medium", timeStyle: "short" }); } catch (e) { return ""; } };
+  b.innerHTML = `<div class="row"><button id="stNew" class="primary">+ Nouveau projet</button><button id="stFile">Ouvrir un fichier…</button><button id="stExample">Exemple</button></div>
+    <div class="projlist">${list.map((x) => `<div class="prow${x.id === curProject ? " cur" : ""}" data-open="${esc(x.id)}"><div><b>${esc(x.name)}</b><span class="hint">${esc(tr((PROJECT_TYPES[x.type] || PROJECT_TYPES[DEFAULT_TYPE]).name))} · modifié le ${esc(when(x.updated))}${x.id === curProject ? " · ouvert" : ""}</span></div>
+      <button data-del="${esc(x.id)}" title="${x.id === curProject ? "Le projet ouvert ne peut pas être supprimé" : "Supprimer le projet"}"${x.id === curProject ? " disabled" : ""}>Supprimer</button></div>`).join("") || "<p class='hint'>Aucun projet pour l'instant : commence par un nouveau projet.</p>"}</div>`;
+  $("stNew").onclick = () => { startMode = "new"; newType = DEFAULT_TYPE; renderStart(); };
+  $("stFile").onclick = () => $("file").click();
+  $("stExample").onclick = () => $("bExample").onclick();
+  b.querySelectorAll("[data-open]").forEach((r) => (r.onclick = (e) => { if (!e.target.closest("[data-del]")) { if (r.dataset.open === curProject) closeStart(); else projectOpen(r.dataset.open); } }));
+  // Delete asks once on the button itself: a second click deletes.
+  b.querySelectorAll("[data-del]").forEach((x) => (x.onclick = () => {
+    if (x.dataset.armed) { projectDelete(x.dataset.del); renderStart(); return; }
+    x.dataset.armed = "1"; x.textContent = "Supprimer ?"; x.style.color = "var(--danger)";
+  }));
 }
-$("newClose").onclick = () => $("newDlg").close();
+$("newClose").onclick = () => closeStart();
 $("bPrint").onclick = () => window.print();
 document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => showView(b.dataset.view)));
 window.addEventListener("resize", () => applyView());
@@ -6944,7 +7005,7 @@ try { const r = localStorage.getItem(STORE + ".rel"); if (RELATIONS[r]) $("relat
 try { curLevel = localStorage.getItem(STORE + ".level") || "*"; } catch (e) { /* nothing */ }
 try { const sv = localStorage.getItem(STORE + ".satis"); if (sv !== null) planSatisfaction = +sv || 0; planCreativity = +(localStorage.getItem(STORE + ".creat") || 0) || 0; planLot = localStorage.getItem(STORE + ".lot") !== "0"; planDetail = localStorage.getItem(STORE + ".detail") === "1"; if (PLAN_FORMS[localStorage.getItem(STORE + ".form")]) planForm = localStorage.getItem(STORE + ".form"); } catch (e) { /* nothing */ }
 window.programme = { get: exportDoc, set: (d) => load(d), problems: () => problems(), totals: () => totals() };
-if (window.chrome && window.chrome.webview) window.chrome.webview.addEventListener("message", (e) => { if (e.data && e.data.type === "load") load(e.data.programme); });
+if (window.chrome && window.chrome.webview) window.chrome.webview.addEventListener("message", (e) => { if (e.data && e.data.type === "load") { closeStart(); load(e.data.programme); } });
 
 // First-run tip, until it is closed.
 (function tip() {
@@ -6958,10 +7019,18 @@ if (window.chrome && window.chrome.webview) window.chrome.webview.addEventListen
 })();
 
 // ---------- start ----------
+document.title = $("appTitle").textContent = tr(APP_TITLE);
+// The last project open comes back behind the start window. A programme kept by a former version
+// (one per browser, under STORE) becomes the first project.
 (function start() {
-  let saved = null;
-  try { saved = JSON.parse(localStorage.getItem(STORE) || "null"); } catch (e) { saved = null; }
-  try { load(saved || clone(EXAMPLE)); } catch (e) { load(clone(EXAMPLE)); }
+  let id = null, saved = null;
+  try {
+    id = localStorage.getItem(STORE + ".current"); saved = id ? projectRead(id) : null;
+    if (!saved && !projectsList().length) { const old = JSON.parse(localStorage.getItem(STORE) || "null"); if (old) { projectBegin(); id = curProject; saved = old; } }
+  } catch (e) { saved = null; }
+  curProject = saved ? id : null;
+  try { load(saved || clone(EXAMPLE)); } catch (e) { curProject = null; load(clone(EXAMPLE)); }
+  if (!(window.chrome && window.chrome.webview)) openStart("list");
 })();
 </script>
 </body>
