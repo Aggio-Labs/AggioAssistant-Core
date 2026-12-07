@@ -4864,7 +4864,10 @@ function planGross(rooms, F) { const f = F ? planFactor(F) : 1; return rooms.fil
 // The minimums are a rule, not a note: a room is drawn with at least the minimum area of its kind, and
 // a room still drawn too narrow or too small is grown (planBoost) and the plan made again.
 let planBoost = new Map(), planRound = 0;
-function planArea(r) { if (r.vertical) return shaftArea(r); const n = roomNorm(r); return Math.max(r.area, (n && n.minArea) || 0) * (planBoost.get(r.id) || 1); }
+// A programme too large for its site: the rooms that can change are drawn smaller (planShrink), never
+// under their minimum area; see planAllFit.
+let planShrink = new Map();
+function planArea(r) { if (r.vertical) return shaftArea(r); const n = roomNorm(r), m = (n && n.minArea) || 0; return Math.max(r.area * (planShrink.get(r.id) || 1), m) * (planBoost.get(r.id) || 1); }
 
 // ---------- plan: geometry ----------
 const rectPoly = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
@@ -5923,7 +5926,41 @@ function planAll() { const B = planAllFit(); if (B && !B.blocked) planBalconies(
 // a room on each side of their corridor), so shorter, a step at a time, until every floor stands
 // within the buildable envelope (the lot below ground); only then another form.
 let planDeep = 1, planFrontSeen = 0;
+// When no form fits, the plan is still drawn: on each floor that does not fit, the rooms that can
+// change are made smaller in proportion, until it fits (8 rounds at most). The stairs, elevators,
+// passages, outdoor spaces (an indoor parking is not one) and the technical rooms (mechanical, electrical, garbage chute, waste)
+// keep their size, and no room goes under its minimum. The note under the plan names each room
+// reduced and by how much.
+const PLAN_FIXED_NORMS = new Set(["mechanical", "electrical", "chute-room", "waste-room"]);
+function planShrinkable(r, lv) { const n = roomNorm(r); return !r.vertical && !r.circulation && !outsideFootprint(r, lv) && !isModelItem(r) && !(n && PLAN_FIXED_NORMS.has(n.id)); }
 function planAllFit() {
+  planShrink = new Map();
+  let B = planAllFitForm();
+  if (!B || !B.blocked) return B;
+  const first = B;
+  for (let round = 0; round < 8 && B && B.blocked; round++) {
+    const pl = planPlace(B); if (!pl) break;
+    let changed = false;
+    for (const P of B.plans) {
+      const under = (P.lv.elevation || 0) < 0, r = under ? pl.lot : pl.env;
+      const fit = Math.min(1, r.w / (P.box.x1 - P.box.x0)) * Math.min(1, r.d / (P.box.y1 - P.box.y0));
+      if (fit > 0.995) continue;
+      const rooms = planRoomsOn(P.lv).filter((x) => planShrinkable(x, P.lv));
+      const A = rooms.reduce((a, x) => a + planArea(x) * (x.count || 1), 0); if (!A) continue;
+      // The area to take off: what the floor is over the envelope, and a little more each round.
+      const cut = P.W * P.D * (1 - fit) * (1 + 0.1 * round), k = Math.max(0.2, 1 - cut / A);
+      for (const x of rooms) { const o = planShrink.get(x.id) || 1, n = o * k; if (n < o - 0.001) { planShrink.set(x.id, n); changed = true; } }
+    }
+    if (!changed) break;
+    B = planAllFitForm();
+  }
+  if (!B || B.blocked) { planShrink = new Map(); return first; }
+  const list = doc.rooms.filter((r) => planShrink.has(r.id) && planArea(r) < r.area - 0.05);
+  if (list.length) B.shrinkNote = `Paramètres révisés pour respecter le terrain et ses marges (pièces réduites en proportion) : ${list.map((r) => `${r.name} ${fmt(r.area)} → ${fmt(planArea(r))} m²`).join(", ")}`;
+  planShrink = new Map();
+  return B;
+}
+function planAllFitForm() {
   planFrontSeen = 0;
   let B = planAllForm();
   if (!B || planFit(B).ok) return B;
@@ -6506,7 +6543,7 @@ function renderPlan() {
     saved ? `plan enregistré le ${saved.date} (variante ${saved.variant + 1})` : null,
     B.grown && B.grown.length ? `agrandies aux minimums : ${B.grown.join(", ")}` : null].filter(Boolean).join(" · ");
   // The form asked for that does not fit the site leads the list: the plan shown is another form.
-  const issues = [...(B.formNote ? [B.formNote] : []), ...B.plans.flatMap((P) => P.issues)];
+  const issues = [...(B.shrinkNote ? [B.shrinkNote] : []), ...(B.formNote ? [B.formNote] : []), ...B.plans.flatMap((P) => P.issues)];
   $("planIssues").textContent = issues.length ? "À revoir : " + issues.join(" · ") : B.plans.some((P) => P.cells.some((c) => c.room && c.room.vertical)) ? "Escaliers et ascenseurs alignés et accessibles à chaque étage." : "";
   $("planIssues").classList.toggle("bad", issues.length > 0);
 }
