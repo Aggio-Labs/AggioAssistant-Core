@@ -3514,7 +3514,9 @@ function circFloor(lv) {
   const on = doc.rooms.filter((r) => onLevel(r, lv));
   const cand = on.filter(circOwnAccess), need = cand.filter((r) => !circThrough(r, cand));
   const n = need.reduce((a, r) => a + (r.count || 1), 0), units = need.filter((r) => r.unit).reduce((a, r) => a + (r.count || 1), 0);
-  const hub = on.find((r) => r.circulation) || (!circHouse() && on.find((r) => !r.vertical && !r.exterior && !r.unit && CIRC_HUBS.test(r.name))) || null;
+  // Two dwellings or more always get a circulation of their own: a hall is their way in, never the
+  // room that reaches each of them (a room can't touch every door of a floor).
+  const hub = on.find((r) => r.circulation) || (!circHouse() && units < 2 && on.find((r) => !r.vertical && !r.exterior && !r.unit && CIRC_HUBS.test(r.name))) || null;
   return { on, need, hub, needed: n >= 3 || units >= 2 };
 }
 function circSig(r) { return [r.name, r.zone, r.level, r.count, r.unit, r.exterior, r.vertical, (r.levels || []).join(",")].join("|"); }
@@ -5493,8 +5495,10 @@ function planBarOnce(F, frame, rnd, jitter) {
 function planSpineBubble(F) {
   const links = planLinks(), rooms = F.rooms.filter((r) => !r.vertical);
   const served = (b) => rooms.filter((r) => links.some((l) => l.relation !== "avoid" && ((l.a === b.id && l.b === r.id) || (l.b === b.id && l.a === r.id)))).reduce((a, r) => a + (r.count || 1), 0);
-  const best = (F.circ || []).map((b) => ({ b, n: served(b) })).sort((x, y) => y.n - x.n)[0];
-  return best && best.n >= 3 ? best : null;
+  // Three rooms or more on it, or two dwellings (each needs its door on it): a corridor.
+  const units = (b) => rooms.filter((r) => r.unit && links.some((l) => l.relation !== "avoid" && ((l.a === b.id && l.b === r.id) || (l.b === b.id && l.a === r.id)))).reduce((a, r) => a + (r.count || 1), 0);
+  const best = (F.circ || []).map((b) => ({ b, n: served(b), u: units(b) })).sort((x, y) => y.n - x.n)[0];
+  return best && (best.n >= 3 || best.u >= 2) ? best : null;
 }
 function planSpine(F, frame, W, D, rnd, jitter, X0 = 0, Y0 = 0) {
   const { core, exits } = frame;
@@ -5779,28 +5783,59 @@ function planRing(F, frame, rnd, jitter) {
   if (pivot) items = items.filter((it) => it !== pivot);
   // The bands at least as deep as the widest minimum of the rooms, and the core with its hall.
   const dMin = Math.max(3.2, ...items.map((it) => (it.minW || 0) + 0.2), core ? core.cd + 1.5 : 0);
-  let d = Math.max(frame.unitDepth * 0.8 * planShapeOf().prop, dMin, 4.5) * planDeep;
+  // A corridor that serves three rooms or more (a common corridor) runs all around the court, on the
+  // inner side of the bands, from the hub: every room and dwelling has its door on it. The bands of
+  // rooms are then the outer part of the ring, cw shallower.
+  const spine = pivot ? null : planSpineBubble(F);
+  const cw = spine ? Math.max(roomMinWidth(spine.b) || 0, normMinWidth(circHouse() ? "hallway" : "common-corridor")) : 0;
+  let d = Math.max(frame.unitDepth * 0.8 * planShapeOf().prop + cw, dMin + cw, 4.5) * planDeep;
   let hubW = Math.max(4, core ? core.cw + 1 : 0);
   if (pivot && !core) hubW = Math.max(2.4, pivot.minW || 0, pivot.area / d);
   // Outer W x D, W = 1.2 D: the ring (court: 4 bands, U: 3) holds the rooms; a small building takes
   // shallower bands (never under dMin) so its court stays open, at least 2 m wide, and its side
   // bands at least dMin long: a side band shorter than that would cut rooms under their minimum.
   const net = items.reduce((a, it) => a + it.area, 0) * f;
-  const size = (d) => { const A = net + hubW * d, D = isU ? (A + 2 * d * d) / (3.4 * d) : (A + 4 * d * d) / (4.4 * d); return [D, 1.2 * D]; };
+  const size = (d0) => { const d = d0 - cw, A = net + hubW * d, D = isU ? (A + 2 * d * d) / (3.4 * d) : (A + 4 * d * d) / (4.4 * d); return [D, 1.2 * D]; };
   const open = (D, W, d) => W - 2 * d >= 2 && D - (isU ? d : 2 * d) >= dMin;
   let [D, W] = size(d);
-  while (!open(D, W, d) && d > dMin) { d = Math.max(dMin, d - 0.25); [D, W] = size(d); }
+  while (!open(D, W, d) && d > dMin + cw) { d = Math.max(dMin + cw, d - 0.25); [D, W] = size(d); }
   if (!open(D, W, d)) { D = Math.max(D, (isU ? d : 2 * d) + dMin); W = Math.max(1.2 * D, 2 * d + 2); }
   // The bands in path order from the hub, each with the direction the path runs along it.
-  const bands = isU
-    ? [{ x: 0, y: D - d, w: (W - hubW) / 2, h: d, dir: "-x" }, { x: 0, y: 0, w: d, h: D - d, dir: "-y" }, { x: W - d, y: 0, w: d, h: D - d, dir: "+y" }, { x: (W + hubW) / 2, y: D - d, w: (W - hubW) / 2, h: d, dir: "-x" }]
-    : [{ x: 0, y: 0, w: (W - hubW) / 2, h: d, dir: "-x" }, { x: 0, y: d, w: d, h: D - 2 * d, dir: "+y" }, { x: 0, y: D - d, w: W, h: d, dir: "+x" }, { x: W - d, y: d, w: d, h: D - 2 * d, dir: "-y" }, { x: (W + hubW) / 2, y: 0, w: (W - hubW) / 2, h: d, dir: "-x" }];
-  const hub = isU ? { x: (W - hubW) / 2, y: D - d, w: hubW, h: d } : { x: (W - hubW) / 2, y: 0, w: hubW, h: d };
+  // e: the depth of the bands of rooms (the ring less its corridor); hx0, hx1: the sides of the hub.
+  const e = d - cw, hx0 = (W - hubW) / 2, hx1 = (W + hubW) / 2;
+  // With a corridor, the outer corners (e x e) touch it only at a point: no room is cut there, each
+  // joins the room beside it (planJoinBlind), so every room has a wall on the corridor.
+  const k = cw ? e : 0;
+  // The corners on the side of the hub stop at it (a wide core, its stairs far apart, may leave no
+  // band beside it).
+  // A hub wider than the court (a core whose exit stairs stand far apart) takes the whole depth of
+  // the ring on its side: the side bands start behind it, and what is left beside it joins a room.
+  const wide = cw && hx0 < e + 1;
+  // That hub only as deep as its core and the corridor behind it: the court comes up to it.
+  const fD = wide && core && !isU ? Math.min(d, Math.max(core.cd + cw, cw + 1)) : d, hd = wide ? fD : e;
+  const cl = Math.min(k, hx0), cr = Math.max(W - k, hx1);
+  const corners = (!cw ? [] : isU ? [{ x: 0, y: D - hd, w: wide ? hx0 : cl, h: hd }, { x: wide ? hx1 : cr, y: D - hd, w: W - (wide ? hx1 : cr), h: hd }]
+    : [{ x: 0, y: 0, w: wide ? hx0 : cl, h: hd }, { x: 0, y: D - e, w: e, h: e }, { x: W - e, y: D - e, w: e, h: e }, { x: wide ? hx1 : cr, y: 0, w: W - (wide ? hx1 : cr), h: hd }]).filter((r) => r.w > 0.05 && r.h > 0.05);
+  const bands0 = isU
+    ? [{ x: k, y: D - e, w: hx0 - k, h: e, dir: "-x" }, { x: 0, y: 0, w: e, h: D - hd, dir: "-y" }, { x: W - e, y: 0, w: e, h: D - hd, dir: "+y" }, { x: hx1, y: D - e, w: W - hx1 - k, h: e, dir: "-x" }]
+    : [{ x: k, y: 0, w: hx0 - k, h: e, dir: "-x" }, { x: 0, y: hd, w: e, h: D - hd - e, dir: "+y" }, { x: k, y: D - e, w: W - 2 * k, h: e, dir: "+x" }, { x: W - e, y: hd, w: e, h: D - hd - e, dir: "-y" }, { x: hx1, y: 0, w: W - hx1 - k, h: e, dir: "-x" }];
+  // A band too short for a room (beside a wide hub) is left out; its rooms go to the others.
+  const bands = bands0.filter((b) => b.w >= 1 && b.h >= 1);
+  const corridor = !cw ? [] : isU
+    ? [{ x: e, y: D - d, w: hx0 - e, h: cw }, { x: e, y: 0, w: cw, h: D - d }, { x: W - d, y: 0, w: cw, h: D - d }, { x: hx1, y: D - d, w: W - e - hx1, h: cw }]
+    : [{ x: e, y: e, w: hx0 - e, h: cw }, { x: e, y: fD, w: cw, h: D - d - fD }, { x: e, y: D - d, w: W - 2 * e, h: cw }, { x: W - d, y: fD, w: cw, h: D - d - fD }, { x: hx1, y: e, w: W - e - hx1, h: cw }];
+  const hub = isU ? { x: (W - hubW) / 2, y: D - d, w: hubW, h: d } : { x: (W - hubW) / 2, y: 0, w: hubW, h: fD };
   // Items in path order: the angle of their bubble around the centre, starting beside the hub.
   const start = isU ? Math.PI / 2 : -Math.PI / 2;
   const ang = (it) => { let a = Math.atan2(it.mt - 0.5, -(it.mu - 0.5)); a = isU ? start - a : a - start; while (a < 0) a += 2 * Math.PI; while (a >= 2 * Math.PI) a -= 2 * Math.PI; return a; };
   const list = [...items].sort((a, b) => ang(a) - ang(b));
-  const cap = bands.map((b) => b.w * b.h), total = cap.reduce((a, b) => a + b, 0);
+  // A band's share: its area and half of each corner it touches (the corner joins its end rooms).
+  const cap = bands.map((b) => b.w * b.h);
+  for (const r of corners) {
+    const nb = bands.map((b, i) => (planShared(rectPoly(r.x, r.y, r.w, r.h), rectPoly(b.x, b.y, b.w, b.h)) ? i : -1)).filter((i) => i >= 0);
+    nb.forEach((i) => { cap[i] += r.w * r.h / nb.length; });
+  }
+  const total = cap.reduce((a, b) => a + b, 0);
   const scale = total / (list.reduce((a, it) => a + it.area, 0) || 1);
   const groups = bands.map(() => []);
   let acc = 0, bi = 0, end = cap[0];
@@ -5826,13 +5861,17 @@ function planRing(F, frame, rnd, jitter) {
     if (its.length) planSlice(b, its, rnd, cells);
     else cells.push({ room: null, key: "ring-" + i, name: "Circulation", area: b.w * b.h, poly: rectPoly(b.x, b.y, b.w, b.h) });
   });
+  corridor.filter((r) => r.w > 0.05 && r.h > 0.05).forEach((r, i) => cells.push({ room: null, key: "ring-corridor-" + i, name: "Circulation", area: r.w * r.h, poly: rectPoly(r.x, r.y, r.w, r.h) }));
+  if (corners.length) planJoinBlind(cells, corners);
   if (core) {
-    const cx = hub.x + (hub.w - core.cw) / 2, cy = isU ? hub.y + hub.h - core.cd : hub.y + hub.h - core.cd;
+    // With a ring corridor the core stands on the outer facade, its hall between it and the corridor
+    // (no hall wider than the core in front of it); without, on the court side, its hall on the street.
+    const out = cw && !isU, cx = hub.x + (hub.w - core.cw) / 2, cy = out ? hub.y : hub.y + hub.h - core.cd;
     cells.push(...planCoreCells(F, core, cx, cy));
-    const parts = [[hub.x, hub.y, hub.w, hub.h - core.cd], [hub.x, cy, (hub.w - core.cw) / 2, core.cd], [cx + core.cw, cy, (hub.w - core.cw) / 2, core.cd]].filter(([, , w, h]) => w > 0.3 && h > 0.3);
+    const parts = [[hub.x, out ? hub.y + core.cd : hub.y, hub.w, hub.h - core.cd], [hub.x, cy, (hub.w - core.cw) / 2, core.cd], [cx + core.cw, cy, (hub.w - core.cw) / 2, core.cd]].filter(([, , w, h]) => w > 0.3 && h > 0.3);
     parts.forEach(([x, y, w, h], i) => cells.push(pivot ? { ...pivot, key: pivot.key + (i ? "-" + i : ""), poly: rectPoly(x, y, w, h) } : { room: null, key: "hall-" + i, name: i ? "Circulation" : "Hall", area: w * h, poly: rectPoly(x, y, w, h) }));
   } else cells.push(pivot ? { ...pivot, poly: rectPoly(hub.x, hub.y, hub.w, hub.h) } : { room: null, key: "hall", name: "Hall", area: hub.w * hub.h, poly: rectPoly(hub.x, hub.y, hub.w, hub.h) });
-  cells.push({ room: null, key: "court", name: "Cour", area: 0, court: true, poly: isU ? rectPoly(d, 0, W - 2 * d, D - d) : rectPoly(d, d, W - 2 * d, D - 2 * d) });
+  cells.push({ room: null, key: "court", name: "Cour", area: 0, court: true, poly: isU ? rectPoly(d, 0, W - 2 * d, D - d) : rectPoly(d, fD, W - 2 * d, D - d - fD) });
   // Creativity opens the U: its side wings turn out about their back corners.
   if (false && isU && c > 0) {   // replaced by planWarp: a turn broke the walls between the wings
     const a = c * 0.5;
@@ -6097,7 +6136,7 @@ function planAllFit() {
   let B = planAllFitForm();
   if (!B || !B.blocked) return B;
   const first = B;
-  for (let round = 0; round < 8 && B && B.blocked; round++) {
+  for (let round = 0; round < 14 && B && B.blocked; round++) {
     const pl = planPlace(B); if (!pl) break;
     let changed = false;
     for (const P of B.plans) {
@@ -6107,7 +6146,9 @@ function planAllFit() {
       const rooms = planRoomsOn(P.lv).filter((x) => planShrinkable(x, P.lv));
       const A = rooms.reduce((a, x) => a + planArea(x) * (x.count || 1), 0); if (!A) continue;
       // The area to take off: what the floor is over the envelope, and a little more each round.
-      const cut = P.W * P.D * (1 - fit) * (1 + 0.1 * round), k = Math.max(0.2, 1 - cut / A);
+      // A tenth at most per round: the box of a wing form overstates the cut, and the rooms are never
+      // reduced more than the most compact form that fits needs.
+      const cut = P.W * P.D * (1 - fit) * (1 + 0.1 * round), k = Math.max(0.9, 1 - cut / A);
       for (const x of rooms) { const o = planShrink.get(x.id) || 1, n = o * k; if (n < o - 0.001) { planShrink.set(x.id, n); changed = true; } }
     }
     if (!changed) break;
@@ -6328,10 +6369,35 @@ function planWarp(plans, c) {
 }
 // The flaws of a floor: its rooms with no door (none of the links the doors are made from met on the
 // plan) and its rooms too narrow.
+// The rooms one cannot walk into: from the floor's way in (its corridors and passages, its stairs and
+// elevators, the entrance door), door after door, never through a dwelling (each is entered from
+// the common spaces) nor an outdoor space. Each dwelling of a bubble (count 2 or more) on its own:
+// every dwelling has at least one door from the corridor, the stair or the hall.
+function planInaccessible(cells, doors) {
+  const own = (c) => (c.key.match(/^.*?#\d+/) || [c.key])[0];
+  const byKey = new Map(cells.map((c) => [c.key, c])), adj = new Map();
+  for (const d of doors) { if (!d.b) continue; (adj.get(d.a) || adj.set(d.a, []).get(d.a)).push(d.b); (adj.get(d.b) || adj.set(d.b, []).get(d.b)).push(d.a); }
+  // The parts of one room (one dwelling) open on each other: reaching one reaches all.
+  const parts = new Map(); for (const c of cells) if (c.room) (parts.get(own(c)) || parts.set(own(c), []).get(own(c))).push(c.key);
+  const start = cells.filter((c) => !c.court && (planIsCirc(c) || (c.room && c.room.vertical && !c.shaft))).map((c) => c.key);
+  for (const d of doors) if (!d.b) start.push(d.a);
+  if (!start.length) return [];
+  const seen = new Set(), queue = [];
+  const visit = (k) => { const c = byKey.get(k); if (!c) return; for (const q of c.room ? parts.get(own(c)) || [k] : [k]) if (!seen.has(q)) { seen.add(q); queue.push(q); } };
+  start.forEach(visit);
+  while (queue.length) {
+    const k = queue.shift(), c = byKey.get(k);
+    // A dwelling or an outdoor space is an end: one does not go through it to another room.
+    if (c && c.room && (c.room.unit || c.room.exterior) && !start.includes(k)) continue;
+    for (const n of adj.get(k) || []) visit(n);
+  }
+  const out = new Map();
+  for (const c of cells) if (c.room && !c.shaft && !c.ext && !c.court && !c.outdoor && !c.room.exterior && !seen.has(c.key)) out.set(own(c), c);
+  return [...out.values()];
+}
 function planUnreached(cells) {
-  const reached = new Set(planDoors(cells).flatMap((d) => [d.a, d.b]));
-  const ids = new Set(cells.filter((cl) => cl.room && reached.has(cl.key)).map((cl) => cl.room.id));
-  const lost = cells.filter((cl) => cl.room && !cl.shaft && !cl.ext && !cl.room.exterior && (cl.room.vertical ? !reached.has(cl.key) : !ids.has(cl.room.id))).length;
+  // A dwelling one cannot enter weighs three rooms: it is never traded for another flaw.
+  const lost = planInaccessible(cells, planDoors(cells)).reduce((a, c) => a + (c.room.unit ? 3 : 1), 0);
   // A room under its minimum width (measured on its largest part) counts too: the minimums stay hard.
   const largest = new Map();
   for (const cl of cells) if (cl.room && !cl.ext && !cl.shaft && !cl.room.vertical && !cl.room.circulation) { const a = Math.abs(polyArea(cl.poly)), o = largest.get(cl.room.id); if (!o || a > o.a) largest.set(cl.room.id, { cl, a }); }
@@ -6418,8 +6484,11 @@ function planAttempt() {
     // Every room reached: a stair, an elevator or a room without a door (no link of the diagram met
     // on the plan) is listed.
     const reached = new Set(P.doors.flatMap((d) => [d.a, d.b]));
-    const roomsReached = new Set(P.cells.filter((cl) => cl.room && reached.has(cl.key)).map((cl) => cl.room.id));
-    for (const cl of P.cells) if (cl.room && !cl.shaft && !cl.ext && !cl.room.vertical && !cl.room.exterior && !roomsReached.has(cl.room.id) && !P.issues.some((t) => t.startsWith(cl.room.name + " sans accès"))) P.issues.push(`${cl.room.name} sans accès : ${P.lv.name}`);
+    for (const cl of planInaccessible(P.cells, P.doors)) {
+      if (cl.room.vertical) continue;
+      const n = (cl.key.match(/#(\d+)/) || [])[1], name = cl.room.name + ((cl.room.count || 1) > 1 && n !== undefined ? " n° " + (+n + 1) : "");
+      if (!P.issues.some((t) => t.startsWith(name + " sans accès"))) P.issues.push(`${name} sans accès${cl.room.unit ? " (aucune porte depuis le corridor, l'escalier ou le hall)" : ""} : ${P.lv.name}`);
+    }
     for (const cl of P.cells) {
       if (!cl.room || !cl.room.vertical || cl.shaft) continue;
       if (!reached.has(cl.key)) P.issues.push(`${cl.room.name} sans accès : ${P.lv.name}`);
