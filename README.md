@@ -1,8 +1,8 @@
-# Aggio Assistant — Core
+# AggioAssistant — Core
 
 **English** · [Français](README.fr.md)
 
-The shared core of the **Aggio Assistant** plug-ins: everything that does not depend on any Autodesk software. The AutoCAD and Revit plug-ins are built on it, so the shared code is written only once.
+The shared core of the **AggioAssistant** plug-ins: everything that does not depend on any Autodesk software. The AutoCAD and Revit plug-ins are built on it, so the shared code is written only once.
 
 > **Status: under construction.** The Assistant is being moved out of [DynALisp](https://github.com/samagior/DynALisp), where it started. The core is here, with its history; the AutoCAD plug-in comes next.
 
@@ -41,7 +41,7 @@ Needs the .NET 10 SDK (and the .NET 8 runtime for the tests on .NET 8). The pack
 
 The CI builds and tests every push. A tag `v<version>` publishes that version on nuget.org with Trusted Publishing: a policy of the owner on nuget.org trusts this repository, and the secret `NUGET_USER` names its member. No API key is kept anywhere.
 
-## The Aggio Assistant family
+## The AggioAssistant family
 
 | Repository | Role |
 |---|---|
