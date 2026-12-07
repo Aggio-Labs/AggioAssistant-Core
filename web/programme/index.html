@@ -122,6 +122,16 @@ table.mins input { width: 64px; }
 .areas td.n, .areas th.n { text-align: right; }
 .areas tr.zone td { font-weight: 600; padding-top: 12px; }
 .areas tr.total td { font-weight: 600; border-top: 2px solid var(--ink); }
+.report { max-width: 900px; }
+.report h1 { font-size: 20px; margin: 0 0 4px; }
+.report h2 { font-size: 15px; margin: 22px 0 8px; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+.report h3 { font-size: 13px; margin: 14px 0 6px; }
+.report table { border-collapse: collapse; width: 100%; font-size: 12px; margin-bottom: 8px; }
+.report th, .report td { border: 1px solid var(--line); padding: 3px 6px; text-align: left; vertical-align: top; }
+.report td.n, .report th.n { text-align: right; white-space: nowrap; }
+.report svg { max-width: 100%; height: auto; display: block; margin: 6px 0; }
+.report pre { font-size: 8px; white-space: pre-wrap; word-break: break-all; background: #f8f9fa; padding: 8px; border-radius: 6px; }
+.report .floor { break-inside: avoid; }
 .sheet { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin: 0 0 14px; max-width: 760px; break-inside: avoid; }
 .sheet h3 { margin: 0 0 4px; font-size: 15px; display: flex; align-items: center; gap: 8px; }
 .sheet .meta { color: var(--muted); margin-bottom: 8px; }
@@ -160,7 +170,11 @@ dialog textarea { height: 50vh; font-family: Consolas, monospace; font-size: 12p
 }
 @media print {
   header, #win, .menu, #toast, #legend, #status, .lvbtn, .noprint { display: none !important; }
+  html, body, #app { height: auto; overflow: visible; background: #fff; }
+  #app { display: block; }
   main { display: block; }
+  .report { max-width: none; }
+  .report h2, .report h3 { break-after: avoid; }
   .view { position: static; display: none !important; overflow: visible; }
   .view.active { display: block !important; }
   .sheet { border-color: #999; }
@@ -178,6 +192,7 @@ dialog textarea { height: 50vh; font-family: Consolas, monospace; font-size: 12p
       <button data-view="matrixView">Matrice</button>
       <button data-view="areasView">Superficies</button>
       <button data-view="sheetsView">Fiches-locaux</button>
+      <button data-view="reportView">Rapport</button>
     </div>
     <span class="grow"></span>
     <div id="tools">
@@ -224,6 +239,9 @@ dialog textarea { height: 50vh; font-family: Consolas, monospace; font-size: 12p
         <button id="planDxfB" title="Polylignes et textes, pour AutoCAD">DXF</button>
         <span id="planInfo" class="hint"></span><span id="planIssues" class="hint"></span></div>
         <div class="planwrap"><button id="planLvBtn" class="lvbtn" title="Étage affiché"></button><div id="planBox"></div></div></div>
+      <div id="reportView" class="view"><div class="pad">
+        <p class="noprint"><button id="bReportPrint" class="primary">Imprimer le rapport</button> <button id="bReportText">Texte pour l'IA</button> <span class="hint">Le rapport, imprimé en PDF ou copié en texte, se donne à une IA pour faire le plan technique et le modèle 3D.</span></p>
+        <div id="report" class="report"></div></div></div>
       <div id="sheetsView" class="view"><div class="pad">
         <p class="noprint"><button id="bPrint">Imprimer les fiches</button></p>
         <div id="sheets"></div></div></div>
@@ -4320,6 +4338,110 @@ function renderSheets() {
   $("sheets").innerHTML = `<h2 style="font-size:16px;margin:0 0 12px">${esc(doc.project.name || "Programme")}</h2>` + (out.join("") || "<p>Aucune pièce.</p>");
 }
 
+// ---------- report ----------
+// The whole project in one document, to print (as a PDF) or copy as text and give to an AI that
+// makes the technical plan and the 3D model: the brief and its rules, the site, the floors, the
+// rooms, the relations, the models of dwelling, the areas, what is left to review, the schematic
+// plan of each floor with the size of its rooms, and the programme itself (JSON) to read as it is.
+function reportData() {
+  const t = totals(), c = siteCalc(), site = doc.site || {}, sb = site.setbacks || {};
+  let B = null; try { B = planAll(); } catch (e) { B = null; }
+  const plans = B && !B.blocked ? B.plans.map((P) => ({ ...P, cells: planDetail ? planDetailCells(P) : P.cells })) : [];
+  return { t, c, site, sb, B, plans };
+}
+const REPORT_RULES = [
+  "Le plan schématique est fait seulement à partir du diagramme : chaque pièce, lien et circulation vient du programme ; rien n'y est ajouté.",
+  "Superficies en m², dimensions en m (SI). Les cages d'escalier et d'ascenseur ont des dimensions fixes, hors tout, identiques à chaque étage.",
+  "Dimensions minimales (largeur et superficie) : contraintes strictes, jamais sous le minimum.",
+  "Le bâtiment ne dépasse jamais la limite du terrain, ni les marges au-dessus du sol (un stationnement souterrain peut occuper tout le terrain).",
+  "Escaliers et ascenseurs au même endroit à chaque étage, chaque étage les rejoint ; deux escaliers d'issue ou plus aux extrémités opposées (CNB 3.4.2.3).",
+  "Un corridor ne passe jamais par un escalier ; escaliers et ascenseurs voisins forment un seul bloc, murs alignés.",
+  "Passages et corridors : le minimum qui relie les pièces, à leur largeur minimale.",
+  "Chambres, séjours et logements touchent toujours un mur extérieur ; une pièce liée à un balcon touche la façade.",
+  "Liens obligatoires : pièces adjacentes avec la porte ou l'ouverture indiquée ; à éviter : pièces séparées."
+];
+// The rooms of a floor on the plan: each room (or dwelling) once, its area and the size of its largest part.
+function reportCellRows(P) {
+  const own = (c) => (c.key.match(/^.*?#\d+/) || [c.key.split("-x")[0]])[0];
+  const groups = new Map();
+  for (const c of P.cells) {
+    if (c.court || c.shaft) continue;
+    const k = c.room ? own(c) : c.name + "|" + c.key;
+    const g = groups.get(k) || { name: c.room ? c.room.name : c.name, n: (c.key.match(/#(\d+)/) || [])[1], count: c.room ? c.room.count || 1 : 1, area: 0, box: null, outdoor: !!c.outdoor };
+    g.area += Math.abs(polyArea(c.poly));
+    if (!c.ext) { const b = polyBox(c.poly); if (!g.box || (b.x1 - b.x0) * (b.y1 - b.y0) > (g.box.x1 - g.box.x0) * (g.box.y1 - g.box.y0)) g.box = b; }
+    groups.set(k, g);
+  }
+  return [...groups.values()].map((g) => ({ name: g.name + (g.count > 1 && g.n !== undefined ? " n° " + (+g.n + 1) : ""), area: g.area, w: g.box ? g.box.x1 - g.box.x0 : 0, d: g.box ? g.box.y1 - g.box.y0 : 0, outdoor: g.outdoor }));
+}
+function reportIssues(B) { return B ? [...(B.shrinkNote ? [B.shrinkNote] : []), ...(B.formNote ? [B.formNote] : []), ...(B.blocked ? [B.blocked] : []), ...(B.plans || []).flatMap((P) => P.issues || [])] : []; }
+function renderReport() {
+  const { t, c, site, sb, B, plans } = reportData(), p = doc.project, date = new Date().toLocaleDateString("fr-CA", { dateStyle: "long" });
+  const typeName = tr((PROJECT_TYPES[p.type] || PROJECT_TYPES[DEFAULT_TYPE]).name);
+  const rooms = buildingRooms(), models = doc.rooms.filter((r) => r.isModel);
+  const row = (cells) => `<tr>${cells.map((x) => (typeof x === "number" ? `<td class="n">${fmt(x)}</td>` : `<td>${esc(x ?? "")}</td>`)).join("")}</tr>`;
+  let h = `<h1>${esc(p.name || "Programme")}</h1><p class="hint">${esc(typeName)} · ${esc(date)}${site.address ? " · " + esc(site.address) : ""}${site.city ? ", " + esc(site.city) : ""}</p>`;
+  h += `<h2>Mandat</h2><p>Faire le plan technique et le modèle 3D de ce bâtiment à partir du programme ci-dessous : ses pièces, leurs superficies et leurs relations, le site et ses règles, et le plan schématique de chaque étage comme point de départ. Le programme complet (JSON, format ${esc(FORMAT)}) est à la fin.</p><ul>${REPORT_RULES.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`;
+  const siteRows = [["Terrain (frontage × profondeur)", site.frontage && site.depth ? `${fmt(site.frontage)} × ${fmt(site.depth)} m` : "—"],
+    ["Marges avant / arrière / gauche / droite", [sb.front, sb.rear, sb.left, sb.right].map((x) => (x === undefined ? "—" : fmt(x) + " m")).join(" / ")],
+    ["Aire constructible", c.envelope ? `${fmt(c.w)} × ${fmt(c.d)} m = ${fmt(c.envelope)} m²` : "—"], ["Implantation max.", c.footprint ? fmt(c.footprint) + " m²" : "—"],
+    ["Étages max.", String(site.maxStoreys || "—")], ["Hauteur max.", site.maxHeight ? fmt(site.maxHeight) + " m" : "—"], ["Zone (règlement)", site.zoning || "—"], ["Lot", site.lot || "—"],
+    ["Côté rue", DIRS[p.streetSide] || "—"], ["Nord", (p.northAngle || 0) + "°"]];
+  h += `<h2>Site</h2><table>${siteRows.map(row).join("")}</table>`;
+  h += `<h2>Étages</h2><table><tr><th>Étage</th><th class="n">Élévation (m)</th><th class="n">Nombre</th><th class="n">m² nets</th></tr>${doc.levels.map((l) => row([l.name, l.elevation ?? 0, l.count || 1, doc.rooms.filter((r) => !r.exterior && !isModelItem(r) && onLevel(r, l.id)).reduce((a, r) => a + (r.vertical ? shaftArea(r) : r.area) * (r.count || 1), 0)])).join("")}</table>`;
+  h += `<h2>Pièces</h2><table><tr><th>Pièce</th><th>Zone</th><th>Étage</th><th class="n">Nombre</th><th class="n">m² chacune</th><th class="n">Largeur min. (m)</th><th>Remarques</th></tr>${rooms.map((r) => {
+    const z = zoneOf(r), lv = r.vertical ? levelsOf(r).map((i) => levelById(i)?.name).filter(Boolean).join(", ") : levelById(levelsOf(r)[0])?.name;
+    const notes = [r.vertical ? (() => { const x = shaftDims(r); return `cage ${fmt(x.w)} × ${fmt(x.d)} m`; })() : null, r.circulation ? "circulation, taille selon le plan" : null,
+      r.unit ? "logement" + (modelOf(r) ? ", modèle « " + modelOf(r).name + " »" : "") : null, r.isEntrance ? "entrée" : null, r.exterior ? "hors brut" : null,
+      r.orientation && r.orientation.length ? "orientée " + r.orientation.map((d) => DIRS[d]).join(", ") : null, ...(r.requirements || []).map((q) => `${PRIOS[q.priority || "wanted"]} : ${q.text}`), r.notes || null].filter(Boolean).join(" · ");
+    return row([r.name, z ? z.name : "—", lv || "—", r.vertical ? 1 : r.count || 1, r.circulation ? "—" : r.vertical ? shaftArea(r) : r.area, roomMinWidth(r) || "—", notes]);
+  }).join("")}</table>`;
+  const linkRows = (list) => list.map((l) => { const a = roomById(l.a), b = roomById(l.b); return row([a ? a.name : "?", b ? b.name : "?", RELATIONS[l.relation]?.name || l.relation, l.kind && l.kind !== "any" ? KINDS[l.kind] : "—", l.note || ""]); }).join("");
+  const head = "<tr><th>Pièce</th><th>Pièce</th><th>Relation</th><th>Nature</th><th>Note</th></tr>";
+  h += `<h2>Relations</h2><table>${head}${linkRows(doc.links.filter((l) => !isModelItem(roomById(l.a)) && !isModelItem(roomById(l.b))))}</table>`;
+  if (models.length) {
+    h += `<h2>Modèles de logement</h2><p class="hint">Chaque modèle donne la même configuration à tous les logements auxquels il s'applique.</p>`;
+    for (const m of models) {
+      const items = doc.rooms.filter((r) => r.inModel === m.id), ids = new Set(items.map((r) => r.id));
+      const applied = doc.rooms.filter((r) => r.unit && modelOf(r) === m).map((r) => r.name);
+      h += `<h3>${esc(m.name)} · ${modelCount(m)} logements${applied.length ? " (" + esc(applied.join(", ")) + ")" : ""}</h3><table><tr><th>Pièce</th><th class="n">m²</th><th class="n">Largeur min. (m)</th></tr>${items.map((r) => row([r.name, r.circulation ? "—" : r.area, roomMinWidth(r) || "—"])).join("")}</table>
+        <table>${head}${linkRows(doc.links.filter((l) => ids.has(l.a) && ids.has(l.b)))}</table>`;
+    }
+  }
+  const areaRows = [["Superficie nette", fmt(t.net) + " m²"], ["Coefficient brut / net", "× " + fmt(t.f)], ["Superficie brute estimée", fmt(t.gross) + " m²"], ...(t.ext ? [["Hors brut (extérieur, stationnement)", fmt(t.ext) + " m²"]] : []), ...(t.units ? [["Logements", String(t.units)]] : [])];
+  h += `<h2>Superficies</h2><table>${areaRows.map(row).join("")}</table>`;
+  const all = [...problems().map((x) => x.text), ...reportIssues(B)];
+  h += `<h2>À revoir</h2>${all.length ? `<ul>${all.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "<p>Rien.</p>"}`;
+  if (plans.length) {
+    h += `<h2>Plan schématique</h2><p class="hint">Forme : ${esc(PLAN_FORMS[B.form] || B.form)}. Calculé à partir du diagramme : point de départ du plan technique, pas un plan d'exécution. Dimensions des pièces : leur plus grande partie rectangulaire, en mètres.</p>`;
+    for (const P of plans) {
+      h += `<div class="floor"><h3>${esc(P.lv.name)}${P.lv.count > 1 ? " × " + P.lv.count : ""} · ${fmt(P.W)} × ${fmt(P.D)} m</h3>${planSvgText({ ...B, shown: [P] }, { export: true })}
+        <table><tr><th>Pièce</th><th class="n">Largeur × profondeur (m)</th><th class="n">m²</th></tr>${reportCellRows(P).map((r) => row([r.name + (r.outdoor ? " (extérieur)" : ""), r.w ? `${fmt(r.w)} × ${fmt(r.d)}` : "—", r.area])).join("")}</table></div>`;
+    }
+  }
+  h += `<h2>Programme (JSON)</h2><pre>${esc(JSON.stringify(exportDoc()))}</pre>`;
+  $("report").innerHTML = h;
+}
+// The report as text (Markdown), to paste in a conversation with an AI.
+function reportText() {
+  const { t, c, site, sb, B, plans } = reportData(), p = doc.project;
+  const L = [`# ${p.name || "Programme"}`, `${tr((PROJECT_TYPES[p.type] || PROJECT_TYPES[DEFAULT_TYPE]).name)} · ${new Date().toLocaleDateString("fr-CA", { dateStyle: "long" })}`, "",
+    "## Mandat", "Faire le plan technique et le modèle 3D de ce bâtiment à partir du programme ci-dessous (pièces, superficies, relations, site et règles, plan schématique de chaque étage comme point de départ). Le programme complet est en JSON à la fin.", ...REPORT_RULES.map((x) => "- " + x), "",
+    "## Site", `- Terrain : ${site.frontage && site.depth ? `${fmt(site.frontage)} × ${fmt(site.depth)} m` : "—"}`,
+    `- Marges avant / arrière / gauche / droite : ${[sb.front, sb.rear, sb.left, sb.right].map((x) => (x === undefined ? "—" : fmt(x) + " m")).join(" / ")}`,
+    `- Aire constructible : ${c.envelope ? `${fmt(c.w)} × ${fmt(c.d)} m` : "—"}`, `- Étages max. : ${site.maxStoreys || "—"} · côté rue : ${DIRS[p.streetSide] || "—"} · nord : ${p.northAngle || 0}°`, "",
+    "## Superficies", `- Nette : ${fmt(t.net)} m² · brute estimée : ${fmt(t.gross)} m² (× ${fmt(t.f)})${t.units ? ` · ${t.units} logements` : ""}`, ""];
+  if (plans.length) {
+    L.push(`## Plan schématique (forme : ${PLAN_FORMS[B.form] || B.form})`);
+    for (const P of plans) { L.push(`### ${P.lv.name}${P.lv.count > 1 ? " × " + P.lv.count : ""} · ${fmt(P.W)} × ${fmt(P.D)} m`); for (const r of reportCellRows(P)) L.push(`- ${r.name}${r.outdoor ? " (extérieur)" : ""} : ${r.w ? `${fmt(r.w)} × ${fmt(r.d)} m, ` : ""}${fmt(r.area)} m²`); }
+    L.push("");
+  }
+  const all = [...problems().map((x) => x.text), ...reportIssues(B)];
+  if (all.length) L.push("## À revoir", ...all.map((x) => "- " + x), "");
+  L.push(`## Programme (JSON, ${FORMAT})`, "```json", JSON.stringify(exportDoc(), null, 1), "```");
+  return L.join("\n");
+}
+
 // ---------- default link type: the last one used ----------
 // Symbol of the kind of a link, drawn in the middle of the line (architectural plan): door (leaf and
 // swing), opening (bay between two jambs), visual (eye), acoustic (speaker and waves).
@@ -6606,6 +6728,7 @@ function render() {
   if (current === "matrixView") renderMatrix();
   if (current === "areasView") renderAreas();
   if (current === "sheetsView") renderSheets();
+  if (current === "reportView") renderReport();
   if (current === "planView") renderPlan();
   if (current === "projectView") projectPanel($("projectPanel"));
   renderWin();
@@ -6619,6 +6742,7 @@ function changed(panels = true) {
   if (current === "matrixView") renderMatrix();
   if (current === "areasView") renderAreas();
   if (current === "sheetsView") renderSheets();
+  if (current === "reportView") renderReport();
   if (current === "planView") renderPlan();
   if (panels) { if (current === "projectView") projectPanel($("projectPanel")); renderWin(); }
   else { renderProblems(); if (win && win.type === "room" && roomById(win.id)) { $("winTitle").textContent = roomById(win.id).name; $("winDot").style.background = colorOf(roomById(win.id)); } }
@@ -6996,6 +7120,8 @@ function renderStart() {
 }
 $("newClose").onclick = () => closeStart();
 $("bPrint").onclick = () => window.print();
+$("bReportPrint").onclick = () => window.print();
+$("bReportText").onclick = () => { openJson(reportText(), ""); $("jTitle").textContent = "Rapport pour l'IA (texte)"; $("jApply").hidden = true; };
 document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => showView(b.dataset.view)));
 window.addEventListener("resize", () => applyView());
 
