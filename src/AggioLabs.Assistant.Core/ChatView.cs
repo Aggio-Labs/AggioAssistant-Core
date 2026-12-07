@@ -34,6 +34,10 @@
 //             command shown whole, Allow, Allow for this chat, Deny
 //   input     Enter sends, Shift+Enter starts a new line; Stop ends the answer (and refuses
 //             a change that waits)
+//
+// Ask(text) sends a question as if the user had typed it (a button of the host, Fix the
+// selection...): at once when Claude Code is ready and no answer is running, else once it is
+// ready or the answer ends; the last one asked wins.
 
 using System;
 using System.Collections.Generic;
@@ -80,6 +84,7 @@ namespace AggioLabs.Assistant.Core
         readonly TextBlock _keyNote = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 0, 8, 8), Visibility = Visibility.Collapsed };
 
         bool _ready, _checking;
+        string _asked;
         readonly List<Action<string>> _pending = new List<Action<string>>();   // the cards that wait
         StackPanel _cur;           // the message being written
         readonly StringBuilder _curText = new StringBuilder();
@@ -271,6 +276,7 @@ namespace AggioLabs.Assistant.Core
             _status.Text = _ready ? "Claude Code " + version : "";
             UpdateState();
             if (_ready) _input.Focus();
+            SendPending();
         }
 
         void Banner(string text, bool install, bool login)
@@ -324,6 +330,24 @@ namespace AggioLabs.Assistant.Core
         }
 
         // ---- conversation -----------------------------------------------------------
+
+        // A question sent by the host (a button of its ribbon), shown and sent as if typed: at
+        // once when it can, else once Claude Code is ready or the answer running ends.
+        public void Ask(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return;
+            _asked = text.Trim();
+            if (_ready && !Chat.Busy) SendPending();
+            else _status.Text = _ready ? "Sent once this answer ends..." : _status.Text;
+        }
+
+        void SendPending()
+        {
+            if (_asked == null || !_ready || Chat.Busy) return;
+            _input.Text = _asked;
+            _asked = null;
+            Send();
+        }
 
         void Send()
         {
@@ -383,6 +407,7 @@ namespace AggioLabs.Assistant.Core
             }
             UpdateState();
             End();
+            SendPending();
         }
 
         void Error(string msg)
