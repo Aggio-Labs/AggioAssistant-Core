@@ -11,16 +11,17 @@ The shared core of the **AggioAssistant** plug-ins: everything that does not dep
 - **Claude Code**: finding, installing and launching Claude Code, installed and signed in by the user with their own Claude account (never an API key). It runs isolated (`--tools ""`, `--strict-mcp-config`, without the user's settings).
 - **The conversation**: the exchange with Claude Code and its JSON parsing.
 - **Other models**: a local model of [Ollama](https://ollama.com) (Qwen3, Llama), on the user's computer with no account, and GPT of OpenAI with the user's own API key, kept encrypted and refused until they allow pay-per-use billing (a preview, hidden until it is tried). The core runs the loop of the agent for them (`ApiChat.cs`), with the same tools and the same cards.
-- **The MCP server**: HTTP on `127.0.0.1`, with one token per session. It is the only way Claude reaches the host application.
+- **The MCP server**: HTTP on `127.0.0.1`, with one token per session, for Claude Code of the palette. It is the only way Claude reaches the host application.
+- **External agents**: Claude Code run by the user in a project folder, Codex or any MCP client reach the same tools by a named pipe of the server, for the user's Windows account only (no token on disk). It listens only while the user allows external agents (off by default); each connection is accepted on a card, and each write still gets its card, with the agent's name.
 - **The approvals**: reads are free, every write is approved by the user on a card first, and runs only on the target approved, whatever the client or the model that asks for it.
 - **The conversation view** (WPF, Windows only) and its approval cards.
 - **The host contract**: `IHost`, what each application provides (its tools and how they run, the card of a write, its instructions, its working folder), and `IHostView`, what its palette shows (welcome text, theme, menu, docs). The plug-in gives its host to `CoreHost.Current` when it loads.
-- **The stdio bridge** for external Claude clients (later).
+- **The stdio bridge** that connects an external agent to the named pipe (next).
 
 ## What it produces
 
 - The **`AggioLabs.Assistant.Core`** NuGet package, for .NET 8 and .NET 10, published on nuget.org.
-- **`AggioLabs.Assistant.Bridge.exe`**, the stdio bridge (later).
+- **`AggioLabs.Assistant.Bridge.exe`**, the stdio bridge (next).
 
 During development, the plug-ins use a local project reference; once published, they reference the package by version number.
 
@@ -35,8 +36,8 @@ Needs the .NET 10 SDK (and the .NET 8 runtime for the tests on .NET 8). The pack
 
 | Folder | What it holds |
 |---|---|
-| `src/AggioLabs.Assistant.Core` | The core: `Cli.cs`, `Chat.cs`, `Models.cs`, `ApiChat.cs`, `Preferences.cs`, `Server.cs`, `ToolCalls.cs`, `Approvals.cs`, `JsonText.cs`, `Contract.cs`, `ChatView.cs` |
-| `tests/AggioLabs.Assistant.Core.Tests` | The tests: JSON, MCP server over HTTP, approvals, Claude Code arguments, the models of Ollama and OpenAI against answers written in the tests, with a fake host. They run without AutoCAD, Revit, Claude Code, Ollama, OpenAI or Windows. |
+| `src/AggioLabs.Assistant.Core` | The core: `Cli.cs`, `Chat.cs`, `Models.cs`, `ApiChat.cs`, `Preferences.cs`, `Server.cs`, `Pipe.cs`, `Clients.cs`, `ToolCalls.cs`, `Approvals.cs`, `JsonText.cs`, `Contract.cs`, `ChatView.cs` |
+| `tests/AggioLabs.Assistant.Core.Tests` | The tests: JSON, MCP server over HTTP and over the named pipe, approvals, Claude Code arguments, the models of Ollama and OpenAI against answers written in the tests, with a fake host. They run without AutoCAD, Revit, Claude Code, Ollama, OpenAI or Windows. |
 
 The CI builds and tests every push. A tag `v<version>` publishes that version on nuget.org with Trusted Publishing: a policy of the owner on nuget.org trusts this repository, and the secret `NUGET_USER` names its member. No API key is kept anywhere.
 

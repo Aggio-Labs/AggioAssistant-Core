@@ -56,12 +56,13 @@ namespace AggioLabs.Assistant.Core
             }
         }
 
-        public static Answer Run(string name, Dictionary<string, object> args, string useId)
+        // client: the external agent that calls (Clients.cs), null for the palette.
+        public static Answer Run(string name, Dictionary<string, object> args, string useId, Client client = null)
         {
             args = args ?? new Dictionary<string, object>();
             return Result(() =>
             {
-                var id = Approvals.Ensure(name, args, useId);
+                var id = Approvals.Ensure(name, args, useId, client);
                 return CoreHost.Current.Call(name, args, id);
             });
         }

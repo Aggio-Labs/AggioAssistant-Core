@@ -710,10 +710,17 @@ namespace AggioLabs.Assistant.Core
             var where = new TextBlock { Text = c.Where, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 6) };
             where.SetResourceReference(TextBlock.ForegroundProperty, "Dyl.Muted");
             p.Children.Add(where);
+            // an agent outside the application (Clients.cs): who asks, its folder
+            if (!string.IsNullOrEmpty(c.Client) && c.Tool != "connect")
+            {
+                var who = new TextBlock { Text = "Asked by " + c.Client, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) };
+                who.SetResourceReference(TextBlock.ForegroundProperty, "Dyl.Muted");
+                p.Children.Add(who);
+            }
             if (!string.IsNullOrEmpty(c.Code)) p.Children.Add(Code(c.Code));
             var row = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
-            var allow = new Button { Content = "Allow", MinWidth = 64, Margin = new Thickness(0, 0, 6, 0) };
-            var always = new Button { Content = "Allow for this chat", Margin = new Thickness(0, 0, 6, 0) };
+            var allow = new Button { Content = c.Tool == "connect" ? "Connect" : "Allow", MinWidth = 64, Margin = new Thickness(0, 0, 6, 0) };
+            var always = new Button { Content = string.IsNullOrEmpty(c.Client) ? "Allow for this chat" : "Allow for this session", Margin = new Thickness(0, 0, 6, 0) };
             var deny = new Button { Content = "Deny", MinWidth = 64 };
             row.Children.Add(allow);
             if (c.AllowAlways) row.Children.Add(always);
@@ -732,12 +739,13 @@ namespace AggioLabs.Assistant.Core
                 p.Children.Remove(row);
                 var r = new TextBlock
                 {
-                    Text = a == "deny" ? "Denied." : a == "always" ? "Allowed for this chat." : a == "expired" ? "Not answered: refused." : "Allowed.",
+                    Text = a == "deny" ? "Denied." : a == "always" ? (string.IsNullOrEmpty(c.Client) ? "Allowed for this chat." : "Allowed for this session.")
+                        : a == "expired" ? "Not answered: refused." : c.Tool == "connect" ? "Connected." : "Allowed.",
                     Margin = new Thickness(0, 2, 0, 0),
                 };
                 r.SetResourceReference(TextBlock.ForegroundProperty, "Dyl.Muted");
                 p.Children.Add(r);
-                _status.Text = a == "deny" || a == "expired" ? "" : "Changing the drawing...";
+                _status.Text = a == "deny" || a == "expired" || c.Tool == "connect" ? "" : "Changing the drawing...";
                 answer(a == "expired" ? "deny" : a);
             };
             allow.Click += (s, e) => done("allow");
