@@ -73,7 +73,9 @@ namespace AggioLabs.Assistant.Bridge
 
         static NamedPipeClientStream Open(string name)
         {
-            var p = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.CurrentUserOnly);
+            // Asynchronous: on Windows a pipe opened for synchronous use does one operation at a
+            // time, so the line read waiting for the application held every line written to it
+            var p = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.CurrentUserOnly | PipeOptions.Asynchronous);
             try
             {
                 p.Connect(3000);
