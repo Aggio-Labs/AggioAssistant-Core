@@ -16,12 +16,12 @@ Le cœur commun des plug-ins d'**AggioAssistant** : tout ce qui ne dépend d'auc
 - **Les approbations** : les lectures sont libres, chaque écriture est d'abord approuvée par l'utilisateur sur une carte, et ne s'applique qu'à la cible approuvée, quel que soit le client ou le modèle qui la demande.
 - **La vue de la conversation** (WPF, Windows seulement) et ses cartes d'approbation.
 - **Le contrat de l'hôte** : `IHost`, ce que chaque logiciel fournit (ses outils et leur exécution, la carte d'une écriture, ses instructions, son dossier de travail), et `IHostView`, ce que montre sa palette (texte d'accueil, thème, menu, docs). Le plug-in donne son hôte à `CoreHost.Current` au chargement.
-- **Le pont stdio** qui relie un agent externe au tube nommé (prochaine étape).
+- **Le pont stdio** (`AggioLabs.Assistant.Bridge`) : un agent le lance comme son serveur MCP (`claude mcp add aggioassistant-autocad -- "<chemin>\AggioLabs.Assistant.Bridge.exe" autocad`). Il trouve le tube de l'application (la dernière lancée, ou `--pid`), dit le dossier où il tourne, affiché sur la carte, puis relaie les lignes dans les deux sens. Il ne garde aucun jeton : Windows laisse entrer le compte qui l'a lancé, et nul autre. Quand l'application n'écoute pas, il répond à chaque requête ce qu'il faut faire.
 
 ## Ce qui en sort
 
 - Le paquet NuGet **`AggioLabs.Assistant.Core`**, pour .NET 8 et .NET 10, publié sur nuget.org.
-- **`AggioLabs.Assistant.Bridge.exe`**, le pont stdio (prochaine étape).
+- **`AggioLabs.Assistant.Bridge.exe`**, le pont stdio, pour .NET 8 et suivants, porté dans le paquet sous `tools/bridge` (Windows x64) : un plug-in livre le pont de la version de son cœur.
 
 Pendant le développement, les plug-ins y réfèrent par une référence de projet locale ; une fois publiés, par numéro de version du paquet.
 
@@ -37,7 +37,8 @@ Il faut le SDK .NET 10 (et le runtime .NET 8 pour les tests sous .NET 8). Le paq
 | Dossier | Contenu |
 |---|---|
 | `src/AggioLabs.Assistant.Core` | Le cœur : `Cli.cs`, `Chat.cs`, `Models.cs`, `ApiChat.cs`, `Preferences.cs`, `Server.cs`, `Pipe.cs`, `Clients.cs`, `ToolCalls.cs`, `Approvals.cs`, `JsonText.cs`, `Contract.cs`, `ChatView.cs` |
-| `tests/AggioLabs.Assistant.Core.Tests` | Les tests : JSON, serveur MCP en HTTP et par le tube nommé, approbations, arguments de Claude Code, les modèles d'Ollama et d'OpenAI face à des réponses écrites dans les tests, avec un faux hôte. Ils tournent sans AutoCAD, Revit, Claude Code, Ollama, OpenAI ni Windows. |
+| `src/AggioLabs.Assistant.Bridge` | Le pont stdio : `Program.cs` (sa ligne de commande), `Finder.cs` (le tube de l'application), `Relay.cs` (les lignes dans les deux sens). Il n'a besoin que de .NET, pas même du cœur. |
+| `tests/AggioLabs.Assistant.Core.Tests` | Les tests : JSON, serveur MCP en HTTP et par le tube nommé, le pont stdio face à ce tube, approbations, arguments de Claude Code, les modèles d'Ollama et d'OpenAI face à des réponses écrites dans les tests, avec un faux hôte. Ils tournent sans AutoCAD, Revit, Claude Code, Ollama, OpenAI ni Windows. |
 
 La CI construit et teste chaque push. Un tag `v<version>` publie cette version sur nuget.org par publication de confiance : une stratégie du propriétaire sur nuget.org fait confiance à ce dépôt, et le secret `NUGET_USER` nomme son membre. Aucune clé d'API n'est conservée.
 

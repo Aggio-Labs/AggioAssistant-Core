@@ -1,0 +1,35 @@
+<!--
+  AggioLabs.Assistant.Bridge - the stdio bridge of AggioAssistant: an agent the user runs
+  outside the application (Claude Code in a project folder, Codex, any MCP client) starts it
+  as its MCP server, and it relays each line to the named pipe of the plug-in (Pipe.cs of the
+  core). It knows no application and needs nothing but .NET: not even the core.
+
+    dotnet build -c Release
+    dotnet publish -c Release -r win-x64 (framework-dependent, into bin)
+
+  Built for .NET 8 and run on any later .NET (RollForward LatestMajor): a computer with
+  AutoCAD 2027 alone has .NET 10 only.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>AggioLabs.Assistant.Bridge</AssemblyName>
+    <RootNamespace>AggioLabs.Assistant.Bridge</RootNamespace>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <Deterministic>true</Deterministic>
+    <RollForward>LatestMajor</RollForward>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <IsPackable>false</IsPackable>
+
+    <Version>0.3.1</Version>
+    <Authors>Aggio Labs</Authors>
+    <Company>Aggio Labs</Company>
+    <Product>AggioAssistant</Product>
+    <Copyright>Copyright (C) 2026 Samuel Martineau</Copyright>
+    <Description>The stdio bridge of AggioAssistant: connects an MCP client to the named pipe of the plug-in.</Description>
+  </PropertyGroup>
+
+</Project>
