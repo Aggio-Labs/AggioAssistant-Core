@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/AggioLabs.Assistant.Core/AggioLabs.Assistant.Core.csproj" />
+    <Project Path="src/AggioLabs.Assistant.Bridge/AggioLabs.Assistant.Bridge.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/AggioLabs.Assistant.Core.Tests/AggioLabs.Assistant.Core.Tests.csproj" />
