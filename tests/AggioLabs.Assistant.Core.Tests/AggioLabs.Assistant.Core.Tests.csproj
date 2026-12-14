@@ -1,6 +1,6 @@
 <!--
   The tests of the core: the JSON, the MCP server (over real HTTP on 127.0.0.1), the approvals
-  and the arguments given to Claude Code, with a host of their own (FakeHost.cs): no
+  the arguments given to Claude Code and the stdio bridge, with a host of their own (FakeHost.cs): no
   application of Autodesk, no Claude Code, no Windows needed.
 
     dotnet test
@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\AggioLabs.Assistant.Core\AggioLabs.Assistant.Core.csproj" />
+    <ProjectReference Include="..\..\src\AggioLabs.Assistant.Bridge\AggioLabs.Assistant.Bridge.csproj" />
   </ItemGroup>
 
 </Project>

@@ -30,3 +30,11 @@ jobs:
             10.0.x
       - run: dotnet build src/AggioLabs.Assistant.Core -c Release
       - run: dotnet test -c Release
+      # the package as publish.yml makes it, the stdio bridge in it
+      - run: dotnet publish src/AggioLabs.Assistant.Bridge -c Release -r win-x64 --self-contained false -o bridge
+      - shell: pwsh
+        run: dotnet pack src/AggioLabs.Assistant.Core -c Release -o artifacts -p:BridgeDir=$env:GITHUB_WORKSPACE/bridge
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: artifacts/*.nupkg

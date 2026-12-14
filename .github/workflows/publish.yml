@@ -1,5 +1,5 @@
 # The package AggioLabs.Assistant.Core published on nuget.org when a tag v<version> is pushed
-# (v0.1.0): the tests first, then the package of that version, pushed with Trusted Publishing,
+# (v0.1.0): the tests first, then the package of that version, the stdio bridge in it, pushed with Trusted Publishing,
 # no API key kept anywhere. nuget.org holds a policy of the organization that owns the
 # package, trusting this repository and this file (publish.yml); the job asks GitHub for an
 # OIDC token, nuget.org exchanges it for an API key valid one hour (NuGet/login), and the
@@ -26,9 +26,13 @@ jobs:
             8.0.x
             10.0.x
       - run: dotnet test -c Release
+      - name: Bridge
+        shell: pwsh
+        # the stdio bridge for Windows x64, carried in the package under tools/bridge
+        run: dotnet publish src/AggioLabs.Assistant.Bridge -c Release -r win-x64 --self-contained false -o bridge -p:Version=$($env:GITHUB_REF_NAME.TrimStart('v'))
       - name: Pack
         shell: pwsh
-        run: dotnet pack src/AggioLabs.Assistant.Core -c Release -o artifacts -p:Version=$($env:GITHUB_REF_NAME.TrimStart('v'))
+        run: dotnet pack src/AggioLabs.Assistant.Core -c Release -o artifacts -p:Version=$($env:GITHUB_REF_NAME.TrimStart('v')) -p:BridgeDir=$env:GITHUB_WORKSPACE/bridge
       - name: NuGet login (OIDC to a temporary API key)
         uses: NuGet/login@v1
         id: login

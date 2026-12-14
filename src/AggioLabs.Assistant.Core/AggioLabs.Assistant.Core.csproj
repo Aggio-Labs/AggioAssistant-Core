@@ -24,7 +24,7 @@
     <Deterministic>true</Deterministic>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
 
-    <Version>0.3.0</Version>
+    <Version>0.3.1</Version>
     <PackageId>AggioLabs.Assistant.Core</PackageId>
     <Authors>Aggio Labs</Authors>
     <Company>Aggio Labs</Company>
@@ -49,6 +49,12 @@
   <ItemGroup>
     <InternalsVisibleTo Include="AggioLabs.Assistant.Core.Tests" />
     <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+  <!-- The stdio bridge, published for Windows x64 into BridgeDir (publish.yml), carried in the
+       package under tools/bridge: a plug-in copies it beside its DLL, of the same version. -->
+  <ItemGroup Condition="'$(BridgeDir)' != ''">
+    <None Include="$(BridgeDir)/**/*" Exclude="$(BridgeDir)/**/*.pdb" Pack="true" PackagePath="tools/bridge/" />
   </ItemGroup>
 
 </Project>
